@@ -8,6 +8,10 @@
 # The agent generates SSH keys in `stateDir` on first start. The root-run Nix daemon reads the
 # client key and known_hosts from there too.
 #
+# The builder signs everything it builds with a key which the agent also generates there, and which
+# this machine's Nix trusts, so that the builder's outputs can be copied into this machine's store
+# (`nix copy --from ssh-ng://rosetta-builder ...`). Paths it substituted keep their cache's signature.
+#
 # After `darwin-rebuild switch` changes the Nix settings below, restart the Nix daemon:
 #   sudo launchctl kickstart -k system/systems.determinate.nix-daemon
 {pkgs, ...}: let
@@ -21,6 +25,11 @@
   containerDir = "${stateDir}/container";
   clientKey = "${stateDir}/client_ed25519";
   knownHosts = "${stateDir}/known_hosts";
+  # The signing key lives with the container's other configuration, so it survives the container
+  # being recreated; the agent writes its public half into trustedKeyConf, which nix.custom.conf
+  # includes.
+  signingKey = "${containerDir}/signing-key";
+  trustedKeyConf = "${stateDir}/trusted-public-key.conf";
 
   containerCli = "/usr/local/bin/container";
   # `nixos/nix:latest` as of 2026-10-22.
@@ -48,6 +57,7 @@
     sandbox-fallback = false
     max-jobs = auto
     trusted-users = root
+    secret-key-files = /config/signing-key
     CONF
 
     nix-store --realise ${utilLinux} ${openssh} > /dev/null
@@ -127,6 +137,10 @@
     if [ ! -e ${pkgs.lib.escapeShellArg "${containerDir}/ssh_host_ed25519_key"} ]; then
       ${pkgs.openssh}/bin/ssh-keygen -q -t ed25519 -N "" -C ${name}-host -f ${pkgs.lib.escapeShellArg "${containerDir}/ssh_host_ed25519_key"}
     fi
+    if [ ! -e ${pkgs.lib.escapeShellArg signingKey} ]; then
+      ${pkgs.nix}/bin/nix-store --generate-binary-cache-key ${name}-1 ${pkgs.lib.escapeShellArg signingKey} ${pkgs.lib.escapeShellArg "${signingKey}.pub"}
+    fi
+    echo "extra-trusted-public-keys = $(cat ${pkgs.lib.escapeShellArg "${signingKey}.pub"})" > ${pkgs.lib.escapeShellArg trustedKeyConf}
     cp ${pkgs.lib.escapeShellArg "${clientKey}.pub"} ${pkgs.lib.escapeShellArg "${containerDir}/authorized_keys"}
     echo "${name} $(cut -d' ' -f1,2 ${pkgs.lib.escapeShellArg "${containerDir}/ssh_host_ed25519_key.pub"})" > ${pkgs.lib.escapeShellArg knownHosts}
 
@@ -181,6 +195,7 @@ in {
       extra-experimental-features = nix-command flakes ca-derivations
       builders = ssh-ng://${name} aarch64-linux,x86_64-linux - ${toString cpus} 1 big-parallel,benchmark - -
       builders-use-substitutes = true
+      !include ${trustedKeyConf}
     '';
     # The file as the Determinate installer wrote it.
     knownSha256Hashes = ["2e24c043dd5f54a2181b8100fff9724daea583161825180e15f439a1bd304f56"];
