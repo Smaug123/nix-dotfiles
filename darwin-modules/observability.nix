@@ -13,6 +13,7 @@
   grafanaDir = "${stateDir}/Grafana";
   grafanaSecretsDir = "${grafanaDir}/secrets";
   grafanaDatasourcePath = "${grafanaDir}/provisioning/datasources/lgtm.yaml";
+  grafanaDashboardProviderPath = "${grafanaDir}/provisioning/dashboards/lgtm.yaml";
   grafanaAdminPasswordFile = "${grafanaSecretsDir}/admin-password";
   grafanaSecretKeyFile = "${grafanaSecretsDir}/secret-key";
 
@@ -293,9 +294,36 @@
         access: proxy
         url: http://127.0.0.1:9009/prometheus
       - name: Tempo
+        # The Determinate Nix dashboard refers to its datasource by this uid.
+        uid: tempo
         type: tempo
         access: proxy
         url: http://127.0.0.1:3200
+  '';
+
+  # From the example accompanying
+  # https://determinate.systems/blog/determinate-nix-opentelemetry-grafana/ ;
+  # its panels are TraceQL queries against the datasource with uid `tempo`.
+  determinateNixDashboard = pkgs.fetchurl {
+    url = "https://raw.githubusercontent.com/DeterminateSystems/determinate-nix-opentelemetry-grafana-example/d6bad2dd6ae2965157e79c6fd19e29e0a97e9f2e/config/grafana/provisioning/dashboards/nix.json";
+    hash = "sha256-4sQAr8RSUGLId6j2diUtKS9aCIPN8UxPukIpJhoKpvs=";
+  };
+
+  # The file provider wants a directory; copy rather than linkFarm so Grafana needn't follow symlinks.
+  dashboardsDir = pkgs.runCommand "lgtm-dashboards" {} ''
+    mkdir $out
+    cp ${determinateNixDashboard} $out/determinate-nix.json
+  '';
+
+  dashboardProviderYaml = pkgs.writeText "lgtm-dashboard-provider.yaml" ''
+    apiVersion: 1
+    providers:
+      - name: lgtm
+        type: file
+        disableDeletion: true
+        allowUiUpdates: false
+        options:
+          path: ${dashboardsDir}
   '';
 
   bootstrap = inner: ''
@@ -319,6 +347,9 @@
       rm -f '${grafanaDatasourcePath}' ; \
       cp '${datasourcesYaml}' '${grafanaDatasourcePath}' ; \
       chmod 644 '${grafanaDatasourcePath}' ; \
+      rm -f '${grafanaDashboardProviderPath}' ; \
+      cp '${dashboardProviderYaml}' '${grafanaDashboardProviderPath}' ; \
+      chmod 644 '${grafanaDashboardProviderPath}' ; \
       exec ${inner}"
   '';
 
@@ -330,6 +361,15 @@
     };
   };
 in {
+  # Have Determinate Nix (both the daemon and the CLI, which each read this file) send OpenTelemetry
+  # traces to Alloy's OTLP/HTTP receiver, which forwards them to Tempo. Merged with the lines that
+  # rosetta-builder.nix contributes. The daemon reads this only at startup:
+  #   sudo launchctl kickstart -k system/systems.determinate.nix-daemon
+  environment.etc."nix/nix.custom.conf".text = ''
+    otlp = true
+    otlp-endpoint = http://127.0.0.1:4318
+  '';
+
   launchd.user.agents = {
     loki = agent "loki" "${pkgs.grafana-loki}/bin/loki -config.file=${lokiConfig}";
 
