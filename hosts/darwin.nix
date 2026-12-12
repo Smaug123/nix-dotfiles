@@ -23,12 +23,14 @@
 
   # Runs a periodic job's command, then appends its outcome to the job's stdout log in logfmt.
   # Exits with the command's status, so `launchctl list` still shows it.
+  # `time` is when the command finished. darwin-modules/observability.nix makes it the line's
+  # timestamp in Loki, so a line read late, or read again, can't pass for a recent outcome.
   runPeriodicJob = pkgs.writeShellScript "run-periodic-job" ''
     name=$1
     shift
     status=0
     "$@" || status=$?
-    echo "periodic_job=$name exit_status=$status"
+    echo "periodic_job=$name exit_status=$status time=$(${pkgs.coreutils}/bin/date -u +%Y-%m-%dT%H:%M:%SZ)"
     exit "$status"
   '';
 

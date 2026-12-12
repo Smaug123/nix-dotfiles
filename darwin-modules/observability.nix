@@ -83,6 +83,28 @@
 
     loki.source.file "job_logs" {
       targets    = local.file_match.job_logs.targets
+      forward_to = [loki.process.job_logs.receiver]
+    }
+
+    // Otherwise each line is stamped with the time Alloy reads it, so a job outcome read late, or
+    // read again after Alloy loses its place in the file, would pass for a recent one. Outcome
+    // lines (from hosts/darwin.nix's runPeriodicJob) carry the time the job finished; use that.
+    // A replayed old outcome then lands at its original time (or Loki rejects it as out of
+    // order), outside the window the alert rules look at.
+    loki.process "job_logs" {
+      stage.match {
+        selector = "{job=\"launchd\"} |= \"periodic_job=\""
+
+        stage.logfmt {
+          mapping = { "time" = "" }
+        }
+
+        stage.timestamp {
+          source = "time"
+          format = "RFC3339"
+        }
+      }
+
       forward_to = [loki.write.loki.receiver]
     }
 
