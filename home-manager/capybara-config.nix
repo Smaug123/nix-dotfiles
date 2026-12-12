@@ -55,6 +55,15 @@ in {
     extraGroups = ["wheel" "networkmanager"];
   };
 
+  home-manager.users.patrick = {
+    programs.git.settings.user.signingkey = "AE90453E879DBCFA";
+    home.packages = [
+      pkgs.steam-run
+      pkgs.discord-canary
+      pkgs.anki-bin
+    ];
+  };
+
   environment.systemPackages = [
     pkgs.git
     pkgs.vim

@@ -36,113 +36,39 @@
       allowUnfree = true;
     };
     systems = ["aarch64-darwin" "aarch64-linux" "x86_64-linux"];
-  in let
-    recursiveMerge = attrList: let
-      f = attrPath:
-        builtins.zipAttrsWith (n: values:
-          if builtins.tail values == []
-          then builtins.head values
-          else if builtins.all builtins.isList values
-          then nixpkgs.lib.unique (builtins.concatLists values)
-          else if builtins.all builtins.isAttrs values
-          then f (attrPath ++ [n]) values
-          else builtins.last values);
-    in
-      f [] attrList;
   in {
     nixosConfigurations = {
-      capybara = let
-        system = "x86_64-linux";
-      in let
-        pkgs = import nixpkgs {inherit system config;};
-      in
-        nixpkgs.lib.nixosSystem {
-          inherit system;
-          specialArgs = {
-            username = "patrick";
-            dotnet = pkgs.dotnet-sdk_8;
-          };
-          modules = let
-            args = {
-              nixpkgs = pkgs;
-              username = "patrick";
-              dotnet = pkgs.dotnet-sdk_8;
-              mbsync = import ./mbsync.nix {inherit pkgs;};
-              secretsPath = "/home/patrick/.secrets/";
-              machinename = "capybara";
-            };
-          in [
-            ./home-manager/capybara-config.nix
-            ./nixos-modules/user-groups-exist.nix
-            home-manager.nixosModules.home-manager
-            (import ./shared-modules/claude-code.nix {username = "patrick";})
-            {
-              home-manager.useGlobalPkgs = true;
-              home-manager.useUserPackages = true;
-              home-manager.users.patrick = recursiveMerge [(import ./home-manager/linux.nix args) (import ./home-manager/home.nix args)];
-            }
-          ];
-        };
-      earthworm = let
-        system = "aarch64-linux";
-      in let
-        pkgs = import nixpkgs {inherit system config;};
-      in
-        nixpkgs.lib.nixosSystem {
-          inherit system;
-          modules = let
-            args = {
-              nixpkgs = pkgs;
-              username = "patrick";
-              dotnet = pkgs.dotnet-sdk_8;
-              mbsync = import ./mbsync.nix {inherit pkgs;};
-              secretsPath = "/home/patrick/.secrets/";
-              machinename = "earthworm";
-            };
-          in [
-            ./home-manager/earthworm-config.nix
-            ./nixos-modules/user-groups-exist.nix
-            apple-silicon.nixosModules.default
-            home-manager.nixosModules.home-manager
-            (import ./shared-modules/claude-code.nix {username = "patrick";})
-            {
-              home-manager.useGlobalPkgs = true;
-              home-manager.useUserPackages = true;
-              home-manager.users.patrick = recursiveMerge [(import ./home-manager/linux.nix args) (import ./home-manager/home.nix args)];
-            }
-          ];
-        };
-    };
-    darwinConfigurations = let
-      system = "aarch64-darwin";
-    in let
-      pkgs = import nixpkgs {
-        inherit system config;
-        overlays = [
-          (_f: p: {
-            # On aarch64-darwin the `ffmpeg-headless` binary has a broken ad-hoc
-            # code signature, so the kernel SIGKILLs it on exec. yt-dlp wraps it
-            # and probes ffmpeg by running it; the kill makes yt-dlp report
-            # "ffmpeg is not installed" and refuse to merge formats. Wrap the
-            # full (validly signed) ffmpeg instead.
-            yt-dlp = p.yt-dlp.override {ffmpeg-headless = p.ffmpeg;};
-          })
+      capybara = nixpkgs.lib.nixosSystem {
+        modules = [
+          ./home-manager/capybara-config.nix
+          ./nixos-modules/user-groups-exist.nix
+          home-manager.nixosModules.home-manager
+          (import ./shared-modules/claude-code.nix {username = "patrick";})
+          {
+            home-manager.useGlobalPkgs = true;
+            home-manager.useUserPackages = true;
+            home-manager.users.patrick.imports = [./home-manager/linux.nix ./home-manager/home.nix];
+          }
         ];
       };
-    in {
+      earthworm = nixpkgs.lib.nixosSystem {
+        modules = [
+          ./home-manager/earthworm-config.nix
+          ./nixos-modules/user-groups-exist.nix
+          apple-silicon.nixosModules.default
+          home-manager.nixosModules.home-manager
+          (import ./shared-modules/claude-code.nix {username = "patrick";})
+          {
+            home-manager.useGlobalPkgs = true;
+            home-manager.useUserPackages = true;
+            home-manager.users.patrick.imports = [./home-manager/linux.nix ./home-manager/home.nix];
+          }
+        ];
+      };
+    };
+    darwinConfigurations = {
       patrick = darwin.lib.darwinSystem {
-        system = system;
-        modules = let
-          args = {
-            nixpkgs = pkgs;
-            username = "patrick";
-            dotnet = pkgs.dotnet-sdk_8;
-            whisper = whisper.packages.${system};
-            mbsync = import ./mbsync.nix {inherit pkgs;};
-            secretsPath = "/Users/patrick/.secrets/";
-            machinename = "darwin";
-          };
-        in [
+        modules = [
           ./darwin-configuration.nix
           {
             system.configurationRevision = self.rev or self.dirtyRev or null;
@@ -152,7 +78,8 @@
           {
             home-manager.useGlobalPkgs = true;
             home-manager.useUserPackages = true;
-            home-manager.users.patrick = recursiveMerge [(import ./home-manager/darwin.nix args) (import ./home-manager/home.nix args)];
+            home-manager.extraSpecialArgs = {inherit whisper;};
+            home-manager.users.patrick.imports = [./home-manager/darwin.nix ./home-manager/home.nix];
           }
         ];
       };
