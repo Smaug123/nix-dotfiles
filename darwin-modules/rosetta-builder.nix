@@ -5,6 +5,9 @@
 # its QEMU VM can't use Rosetta. Determinate's own native Linux builder shares this machine's
 # case-insensitive store, which breaks some Linux builds (see below).
 #
+# The container is disposable, and is recreated on every start. What must survive lives in
+# `stateDir` and in a container volume holding the builder's Nix store.
+#
 # The agent generates SSH keys in `stateDir` on first start. The root-run Nix daemon reads the
 # client key and known_hosts from there too.
 #
@@ -30,6 +33,9 @@
   # includes.
   signingKey = "${containerDir}/signing-key";
   trustedKeyConf = "${stateDir}/trusted-public-key.conf";
+  # The builder's Nix store. Changing the size recreates the volume, emptying the store.
+  storeVolume = "${name}-nix";
+  storeSize = "100G";
 
   containerCli = "/usr/local/bin/container";
   # `nixos/nix:latest` as of 2026-10-22.
@@ -66,7 +72,24 @@
     secret-key-files = /config/signing-key
     CONF
 
-    nix-store --realise ${utilLinux} ${openssh} > /dev/null
+    # The image's store is at /nix until we mount the volume's store over it.
+    #
+    # Mounting needs util-linux. Copy it from the volume's store, which (only if it doesn't already
+    # have it) substitutes it there first, so that later starts need no network.
+    nix copy --no-check-sigs --from 'local?root=/nix-volume' ${utilLinux}
+    # The image's root filesystem refers into its store (e.g. /bin/sh), so copy the image's store
+    # into the volume's (a no-op for paths it already has), and keep exactly those paths alive.
+    nix copy --no-check-sigs --all --to 'local?root=/nix-volume'
+    rm -rf /nix-volume/nix/var/nix/gcroots/image
+    mkdir -p /nix-volume/nix/var/nix/gcroots/image /nix-volume/nix/var/nix/gcroots/entrypoint
+    nix path-info --all | xargs ln -s -t /nix-volume/nix/var/nix/gcroots/image
+    # Use the image's profiles: PATH finds Nix through the default one, and NIX_PATH finds nixpkgs
+    # through root's channels.
+    rm -rf /nix-volume/nix/var/nix/profiles
+    cp -a /nix/var/nix/profiles /nix-volume/nix/var/nix/profiles
+    ${utilLinux}/bin/mount --bind /nix-volume/nix /nix
+
+    nix-store --realise ${openssh} --add-root /nix/var/nix/gcroots/entrypoint/openssh > /dev/null
 
     # The runtime overmounts parts of /proc and /sys. While those are present, the kernel refuses
     # a fresh procfs mount inside a user namespace, which Nix's sandbox needs.
@@ -124,15 +147,13 @@
     "--volume"
     "${containerDir}:/config"
     "--volume"
+    "${storeVolume}:/nix-volume"
+    "--volume"
     "${entrypoint}:/entrypoint"
     image
     "sh"
     "/entrypoint/entrypoint.sh"
   ];
-  # The container (and its Nix store) persists across restarts. It is recreated only when its
-  # configuration changes, detected through this label.
-  configHash = builtins.hashString "sha256" (builtins.toJSON createArgs);
-
   start = pkgs.writeShellScript "${name}-start" ''
     set -eu
     mkdir -p ${pkgs.lib.escapeShellArg containerDir}
@@ -152,18 +173,24 @@
 
     ${containerCli} system start --disable-kernel-install
 
-    if info=$(${containerCli} inspect ${name} 2>/dev/null); then
-      if [ "$(echo "$info" | ${pkgs.jq}/bin/jq -r '.[0].status.state')" = running ]; then
-        # `start --attach` refuses a running container, and launchd needs a foreground process.
-        ${containerCli} stop ${name}
+    if ${containerCli} inspect ${name} > /dev/null 2>&1; then
+      ${containerCli} delete --force ${name}
+    fi
+    if info=$(${containerCli} volume inspect ${storeVolume} 2>/dev/null); then
+      # Deleting the volume empties the store, so do that only on a size we could read.
+      if ! size=$(echo "$info" | ${pkgs.jq}/bin/jq -er '.[0].configuration.options.size | select(type == "string" and . != "")'); then
+        echo "Can't read ${storeVolume}'s size from \`container volume inspect\`; not starting" >&2
+        exit 1
       fi
-      if [ "$(echo "$info" | ${pkgs.jq}/bin/jq -r '.[0].configuration.labels."nix-config" // ""')" != ${configHash} ]; then
-        ${containerCli} delete ${name}
+      if [ "$size" != ${storeSize} ]; then
+        echo "${storeVolume} isn't ${storeSize}; recreating it, which empties the builder's store"
+        ${containerCli} volume delete ${storeVolume}
       fi
     fi
-    if ! ${containerCli} inspect ${name} > /dev/null 2>&1; then
-      ${containerCli} create --label nix-config=${configHash} ${pkgs.lib.escapeShellArgs createArgs}
+    if ! ${containerCli} volume inspect ${storeVolume} > /dev/null 2>&1; then
+      ${containerCli} volume create -s ${storeSize} ${storeVolume}
     fi
+    ${containerCli} create ${pkgs.lib.escapeShellArgs createArgs}
     exec ${containerCli} start --attach ${name}
   '';
 in {
