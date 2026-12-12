@@ -106,6 +106,16 @@
             ${./home-manager/modules/mail/mutt-oauth2.py} work
           mkdir $out
         '';
+      # Property tests for the script that mounts the Nix-managed Rider settings layer.
+      rider-inject-layer = system: let
+        pkgs = import nixpkgs {inherit config system;};
+      in
+        pkgs.runCommand "rider-inject-layer-test" {
+          nativeBuildInputs = [(pkgs.python3.withPackages (ps: [ps.hypothesis]))];
+        } ''
+          python3 -I ${./home-manager/rider/inject_layer_test.py} ${./home-manager/rider/inject_layer.py} >/dev/null
+          mkdir $out
+        '';
       # Exhaustive test of ./nixos-modules/user-groups-exist.nix: one user for every
       # combination of (declared) primary group and extra groups drawn from a small universe,
       # all evaluated in a single NixOS configuration. The oracle says an extraGroups entry
@@ -168,6 +178,7 @@
           value = {
             fmt-check = fmt-check system;
             mutt-oauth2 = mutt-oauth2 system;
+            rider-inject-layer = rider-inject-layer system;
             user-groups-exist = user-groups-exist system;
           };
         })
