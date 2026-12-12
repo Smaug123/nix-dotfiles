@@ -216,6 +216,10 @@ in {
         filesystem.dir = "/var/lib/mimir/ruler";
       };
       compactor.data_dir = "/var/lib/mimir/compactor";
+      # Both default to paths relative to the working directory, which systemd sets to
+      # /var/lib/mimir; spelt out, they no longer depend on that.
+      activity_tracker.filepath = "/var/lib/mimir/metrics-activity.log";
+      ruler.rule_path = "/var/lib/mimir/data-ruler";
       ingester.ring = {
         replication_factor = 1;
         instance_addr = "127.0.0.1";
