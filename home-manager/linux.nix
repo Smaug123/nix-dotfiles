@@ -6,7 +6,7 @@
     config = {
       focus = {followMouse = false;};
       modifier = "Mod4";
-      terminal = "alacritty";
+      terminal = "${pkgs.ghostty}/bin/ghostty";
       menu = "${pkgs.fuzzel}/bin/fuzzel";
       window = {border = 5;};
       bars = [
