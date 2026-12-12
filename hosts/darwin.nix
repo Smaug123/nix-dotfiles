@@ -1,4 +1,8 @@
-{pkgs, ...}: let
+{
+  config,
+  pkgs,
+  ...
+}: let
   boundedGit = pkgs.writeShellScript "bounded-git" ''
     export GIT_TERMINAL_PROMPT=0
     export GIT_SSH_COMMAND="${pkgs.openssh}/bin/ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=2"
@@ -10,7 +14,8 @@
       -c http.lowSpeedTime=30 \
       "$@"
   '';
-  mbsync = import ../pkgs/mbsync.nix {inherit pkgs;};
+  # The same mbsync, with the same SASL plugins, that home-manager/modules/mail.nix configures.
+  mbsync = config.home-manager.users.patrick.programs.mbsync.package;
 
   # Inside ~/Library/Logs (mode 700); launchd creates the directory if missing.
   # darwin-modules/observability.nix ships these logs to Loki.

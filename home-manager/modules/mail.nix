@@ -3,7 +3,6 @@
   config,
   ...
 }: let
-  mbsync = import ../../pkgs/mbsync.nix {inherit pkgs;};
   secretsPath = "${config.home.homeDirectory}/.secrets/";
   deobfuscate = str: let
     lib = pkgs.lib;
@@ -161,7 +160,8 @@ in {
     extraConfig = ''
       CopyArrivalDate yes
     '';
-    package = mbsync;
+    # Gmail authenticates with XOAUTH2, which Cyrus SASL only offers through a plugin.
+    package = pkgs.isync.override {withCyrusSaslXoauth2 = true;};
   };
   programs.neomutt = {
     enable = true;
