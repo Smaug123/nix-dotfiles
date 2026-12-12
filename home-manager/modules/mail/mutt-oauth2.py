@@ -23,6 +23,9 @@
 # Subsequently adapted by Patrick Stevens, who hacked it up to read gmail
 # client app configuration from a file called gmail-client-app.txt that
 # lives next to the secret file.
+# He also made stdout carry nothing but the access token, because mbsync
+# runs this as a PassCmd and takes whatever it prints there as the password.
+# Everything else, including errors and interactive prompts, goes to stderr.
 
 '''Mutt OAuth2 token management'''
 
@@ -44,6 +47,17 @@ from pathlib import Path
 import socket
 import http.server
 import subprocess
+
+
+def log(*args, **kwargs):
+    '''Like print, but to stderr: stdout is reserved for the access token.'''
+    print(*args, file=sys.stderr, **kwargs)
+
+
+def ask(prompt):
+    '''Like input, but prompts on stderr: stdout is reserved for the access token.'''
+    log(prompt, end='', flush=True)
+    return input()
 
 ap = argparse.ArgumentParser(epilog='''
 This script obtains and prints a valid OAuth2 access token.  State is maintained in an
@@ -102,15 +116,15 @@ def writetokenfile():
 
 
 if args.debug:
-    print('Obtained from token file:', json.dumps(token))
+    log('Obtained from token file:', json.dumps(token))
 if not token:
     if not args.authorize:
         sys.exit('You must run script with "--authorize" at least once.')
-    print('Available app and endpoint registrations:', *registrations)
-    token['registration'] = input('OAuth2 registration: ')
-    token['authflow'] = input('Preferred OAuth2 flow ("authcode" or "localhostauthcode" '
-                              'or "devicecode"): ')
-    token['email'] = input('Account e-mail address: ')
+    log('Available app and endpoint registrations:', *registrations)
+    token['registration'] = ask('OAuth2 registration: ')
+    token['authflow'] = ask('Preferred OAuth2 flow ("authcode" or "localhostauthcode" '
+                            'or "devicecode"): ')
+    token['email'] = ask('Account e-mail address: ')
     token['access_token'] = ''
     token['access_token_expiration'] = ''
     token['refresh_token'] = ''
@@ -146,7 +160,7 @@ def update_tokens(r):
         token['refresh_token'] = r['refresh_token']
     writetokenfile()
     if args.verbose:
-        print(f'NOTICE: Obtained new access token, expires {token["access_token_expiration"]}.')
+        log(f'NOTICE: Obtained new access token, expires {token["access_token_expiration"]}.')
 
 
 if args.authorize:
@@ -172,16 +186,16 @@ if args.authorize:
                   'redirect_uri': redirect_uri,
                   'code_challenge': challenge,
                   'code_challenge_method': 'S256'})
-        print(registration["authorize_endpoint"] + '?' +
-              urllib.parse.urlencode(p, quote_via=urllib.parse.quote))
+        log(registration["authorize_endpoint"] + '?' +
+            urllib.parse.urlencode(p, quote_via=urllib.parse.quote))
 
         authcode = ''
         if authflow == 'authcode':
-            authcode = input('Visit displayed URL to retrieve authorization code. Enter '
-                             'code from server (might be in browser address bar): ')
+            authcode = ask('Visit displayed URL to retrieve authorization code. Enter '
+                           'code from server (might be in browser address bar): ')
         else:
-            print('Visit displayed URL to authorize this application. Waiting...',
-                  end='', flush=True)
+            log('Visit displayed URL to authorize this application. Waiting...',
+                end='', flush=True)
 
             class MyHandler(http.server.BaseHTTPRequestHandler):
                 '''Handles the browser query resulting from redirect to redirect_uri.'''
@@ -220,21 +234,21 @@ if args.authorize:
                   'code': authcode,
                   'client_secret': registration['client_secret'],
                   'code_verifier': verifier})
-        print('Exchanging the authorization code for an access token')
+        log('Exchanging the authorization code for an access token')
         try:
             response = urllib.request.urlopen(registration['token_endpoint'],
                                               urllib.parse.urlencode(p).encode())
         except urllib.error.HTTPError as err:
-            print(err.code, err.reason)
+            log(err.code, err.reason)
             response = err
         response = response.read()
         if args.debug:
-            print(response)
+            log(response)
         response = json.loads(response)
         if 'error' in response:
-            print(response['error'])
+            log(response['error'])
             if 'error_description' in response:
-                print(response['error_description'])
+                log(response['error_description'])
             sys.exit(1)
 
     elif authflow == 'devicecode':
@@ -242,27 +256,27 @@ if args.authorize:
             response = urllib.request.urlopen(registration['devicecode_endpoint'],
                                               urllib.parse.urlencode(p).encode())
         except urllib.error.HTTPError as err:
-            print(err.code, err.reason)
+            log(err.code, err.reason)
             response = err
         response = response.read()
         if args.debug:
-            print(response)
+            log(response)
         response = json.loads(response)
         if 'error' in response:
-            print(response['error'])
+            log(response['error'])
             if 'error_description' in response:
-                print(response['error_description'])
+                log(response['error_description'])
             sys.exit(1)
-        print(response['message'])
+        log(response['message'])
         del p['scope']
         p.update({'grant_type': 'urn:ietf:params:oauth:grant-type:device_code',
                   'client_secret': registration['client_secret'],
                   'device_code': response['device_code']})
         interval = int(response['interval'])
-        print('Polling...', end='', flush=True)
+        log('Polling...', end='', flush=True)
         while True:
             time.sleep(interval)
-            print('.', end='', flush=True)
+            log('.', end='', flush=True)
             try:
                 response = urllib.request.urlopen(registration['token_endpoint'],
                                                   urllib.parse.urlencode(p).encode())
@@ -271,22 +285,22 @@ if args.authorize:
                 response = err
             response = response.read()
             if args.debug:
-                print(response)
+                log(response)
             response = json.loads(response)
             if 'error' not in response:
                 break
             if response['error'] == 'authorization_declined':
-                print(' user declined authorization.')
+                log(' user declined authorization.')
                 sys.exit(1)
             if response['error'] == 'expired_token':
-                print(' too much time has elapsed.')
+                log(' too much time has elapsed.')
                 sys.exit(1)
             if response['error'] != 'authorization_pending':
-                print(response['error'])
+                log(response['error'])
                 if 'error_description' in response:
-                    print(response['error_description'])
+                    log(response['error_description'])
                 sys.exit(1)
-        print()
+        log()
 
     else:
         sys.exit(f'ERROR: Unknown OAuth2 flow "{token["authflow"]}. Delete token file and '
@@ -297,8 +311,8 @@ if args.authorize:
 
 if not access_token_valid():
     if args.verbose:
-        print('NOTICE: Invalid or expired access token; using refresh token '
-              'to obtain new access token.')
+        log('NOTICE: Invalid or expired access token; using refresh token '
+            'to obtain new access token.')
     if not token['refresh_token']:
         sys.exit('ERROR: No refresh token. Run script with "--authorize".')
     p = baseparams.copy()
@@ -309,17 +323,17 @@ if not access_token_valid():
         response = urllib.request.urlopen(registration['token_endpoint'],
                                           urllib.parse.urlencode(p).encode())
     except urllib.error.HTTPError as err:
-        print(err.code, err.reason)
+        log(err.code, err.reason)
         response = err
     response = response.read()
     if args.debug:
-        print(response)
+        log(response)
     response = json.loads(response)
     if 'error' in response:
-        print(response['error'])
+        log(response['error'])
         if 'error_description' in response:
-            print(response['error_description'])
-        print('Perhaps refresh token invalid. Try running once with "--authorize"')
+            log(response['error_description'])
+        log('Perhaps refresh token invalid. Try running once with "--authorize"')
         sys.exit(1)
     update_tokens(response)
 
@@ -329,7 +343,7 @@ if not access_token_valid():
 
 
 if args.verbose:
-    print('Access Token: ', end='')
+    log('Access Token: ', end='')
 print(token['access_token'])
 
 
@@ -358,9 +372,9 @@ if args.test:
         # IMAP command before reporting success.
         imap_conn.list()
         if args.verbose:
-            print('IMAP authentication succeeded')
+            log('IMAP authentication succeeded')
     except imaplib.IMAP4.error as e:
-        print('IMAP authentication FAILED (does your account allow IMAP?):', e)
+        log('IMAP authentication FAILED (does your account allow IMAP?):', e)
         errors = True
 
     pop_conn = poplib.POP3_SSL(registration['pop_endpoint'])
@@ -375,9 +389,9 @@ if args.test:
         pop_conn._shortcmd('AUTH ' + registration['sasl_method'])
         pop_conn._shortcmd(base64.standard_b64encode(sasl_string.encode()).decode())
         if args.verbose:
-            print('POP authentication succeeded')
+            log('POP authentication succeeded')
     except poplib.error_proto as e:
-        print('POP authentication FAILED (does your account allow POP?):', e.args[0].decode())
+        log('POP authentication FAILED (does your account allow POP?):', e.args[0].decode())
         errors = True
 
     # SMTP_SSL would be simpler but Microsoft does not answer on port 465.
@@ -392,9 +406,9 @@ if args.test:
     try:
         smtp_conn.auth(registration['sasl_method'], lambda _=None: sasl_string)
         if args.verbose:
-            print('SMTP authentication succeeded')
+            log('SMTP authentication succeeded')
     except smtplib.SMTPAuthenticationError as e:
-        print('SMTP authentication FAILED:', e)
+        log('SMTP authentication FAILED:', e)
         errors = True
 
     if errors:
