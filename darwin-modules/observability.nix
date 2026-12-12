@@ -17,6 +17,9 @@
   grafanaAdminPasswordFile = "${grafanaSecretsDir}/admin-password";
   grafanaSecretKeyFile = "${grafanaSecretsDir}/secret-key";
 
+  # Where darwin-configuration.nix's periodic launchd jobs write their logs.
+  jobLogDir = "${home}/Library/Logs/periodic-jobs";
+
   yaml = (pkgs.formats.yaml {}).generate;
 
   lokiConfig = yaml "loki.yaml" {
@@ -184,22 +187,23 @@
       scrape_interval = "15s"
     }
 
-    // --- logs: tail /tmp launchd logs, forward to Loki -------------------
+    // --- logs: tail periodic launchd jobs' logs, forward to Loki ----------
     loki.write "loki" {
       endpoint {
         url = "http://127.0.0.1:3100/loki/api/v1/push"
       }
     }
 
-    local.file_match "tmp_logs" {
+    local.file_match "job_logs" {
       path_targets = [
-        {"__path__" = "/tmp/mbsync.*.log",   "job" = "launchd", "host" = "patrick", "source" = "mbsync"},
-        {"__path__" = "/tmp/radicale.*.log", "job" = "launchd", "host" = "patrick", "source" = "radicale"},
+        {"__path__" = "${jobLogDir}/mbsync-*.log",          "job" = "launchd", "host" = "patrick", "source" = "mbsync"},
+        {"__path__" = "${jobLogDir}/backup-calendar.*.log", "job" = "launchd", "host" = "patrick", "source" = "radicale"},
+        {"__path__" = "${jobLogDir}/sync-*.log",            "job" = "launchd", "host" = "patrick", "source" = "git-sync"},
       ]
     }
 
-    loki.source.file "tmp" {
-      targets    = local.file_match.tmp_logs.targets
+    loki.source.file "job_logs" {
+      targets    = local.file_match.job_logs.targets
       forward_to = [loki.write.loki.receiver]
     }
 

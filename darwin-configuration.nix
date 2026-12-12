@@ -11,6 +11,23 @@
       "$@"
   '';
   mbsync = import ./mbsync.nix {inherit pkgs;};
+
+  # Inside ~/Library/Logs (mode 700); launchd creates the directory if missing.
+  # darwin-modules/observability.nix ships these logs to Loki.
+  jobLogDir = "/Users/patrick/Library/Logs/periodic-jobs";
+  periodicJob = name: {
+    interval,
+    command,
+  }: {
+    inherit command;
+    serviceConfig = {
+      KeepAlive = false;
+      RunAtLoad = true;
+      StartInterval = interval;
+      StandardOutPath = "${jobLogDir}/${name}.out.log";
+      StandardErrorPath = "${jobLogDir}/${name}.err.log";
+    };
+  };
 in {
   imports = [
     ./darwin-modules/observability.nix
@@ -42,77 +59,62 @@ in {
   # $ darwin-rebuild switch -I darwin-config=$HOME/.config/nixpkgs/darwin/configuration.nix
   environment.darwinConfig = "$HOME/.nixpkgs/darwin-configuration.nix";
 
-  launchd.agents = {
+  # User agents (~/Library/LaunchAgents, run in the primary user's GUI domain), not
+  # `launchd.agents`: those go in /Library/LaunchAgents and run as whoever logs in, ignoring
+  # `UserName` (launchd.plist(5): it only applies to the system domain).
+  launchd.user.agents = builtins.mapAttrs periodicJob {
     mbsync-btinternet = {
-      command = "${mbsync}/bin/mbsync BTInternet > /tmp/mbsync.btinternet.log 2>/tmp/mbsync.btinternet.2.log";
-      serviceConfig = {
-        KeepAlive = false;
-        UserName = "patrick";
-        StartInterval = 60;
-        RunAtLoad = true;
-      };
+      interval = 60;
+      command = "${mbsync}/bin/mbsync BTInternet";
     };
 
     mbsync-proton = {
-      command = "${mbsync}/bin/mbsync Proton > /tmp/mbsync.proton.1.log 2>/tmp/mbsync.proton.2.log";
-      serviceConfig = {
-        KeepAlive = false;
-        UserName = "patrick";
-        StartInterval = 60;
-        RunAtLoad = true;
-      };
+      interval = 60;
+      command = "${mbsync}/bin/mbsync Proton";
     };
 
     mbsync-gmail = {
-      command = "${mbsync}/bin/mbsync Gmail > /tmp/mbsync.gmail.1.log 2>/tmp/mbsync.gmail.2.log";
-      serviceConfig = {
-        KeepAlive = false;
-        UserName = "patrick";
-        # Refresh token is 60min long, so do this more often than that!
-        StartInterval = 30;
-        RunAtLoad = true;
-      };
+      # Refresh token is 60min long, so do this more often than that!
+      interval = 30;
+      command = "${mbsync}/bin/mbsync Gmail";
     };
 
     backup-calendar = {
-      command = ''${pkgs.bash}/bin/bash -c "mkdir -p '/Users/patrick/Library/Application Support/RadicaleBackups' && if [ ! -d '/Users/patrick/Library/Application Support/RadicaleBackups/.git' ] ; then ${boundedGit} clone root@patrickstevens.co.uk:/preserve/radicale/data/.git '/Users/patrick/Library/Application Support/RadicaleBackups' >/tmp/radicale.out.log 2>/tmp/radicale.err.log; fi && ${boundedGit} --git-dir '/Users/patrick/Library/Application Support/RadicaleBackups/.git' --work-tree '/Users/patrick/Library/Application Support/RadicaleBackups/' pull 2>>/tmp/radicale.err.log"'';
-      serviceConfig = {
-        KeepAlive = false;
-        UserName = "patrick";
-        StartInterval = 3600;
-        RunAtLoad = true;
-      };
+      interval = 3600;
+      command = ''${pkgs.bash}/bin/bash -c "mkdir -p '/Users/patrick/Library/Application Support/RadicaleBackups' && if [ ! -d '/Users/patrick/Library/Application Support/RadicaleBackups/.git' ] ; then ${boundedGit} clone root@patrickstevens.co.uk:/preserve/radicale/data/.git '/Users/patrick/Library/Application Support/RadicaleBackups'; fi && ${boundedGit} --git-dir '/Users/patrick/Library/Application Support/RadicaleBackups/.git' --work-tree '/Users/patrick/Library/Application Support/RadicaleBackups/' pull"'';
     };
 
     sync-nixpkgs = {
+      interval = 36000;
       command = ''${pkgs.bash}/bin/bash -c "if [ -d /Users/patrick/Documents/GitHub/nixpkgs ] ; then ${boundedGit} --git-dir /Users/patrick/Documents/GitHub/nixpkgs/.git --work-tree '/Users/patrick/Documents/GitHub/nixpkgs/' fetch origin ; fi"'';
-      serviceConfig = {
-        KeepAlive = false;
-        UserName = "patrick";
-        StartInterval = 36000;
-        RunAtLoad = true;
-      };
     };
 
     sync-dotnet-api-docs = {
+      interval = 36000;
       command = ''${pkgs.bash}/bin/bash -c "if [ -d /Users/patrick/Documents/GitHub/dotnet-api-docs ] ; then ${boundedGit} --git-dir /Users/patrick/Documents/GitHub/dotnet-api-docs/.git --work-tree '/Users/patrick/Documents/GitHub/dotnet-api-docs' fetch origin ; fi"'';
-      serviceConfig = {
-        KeepAlive = false;
-        UserName = "patrick";
-        StartInterval = 36000;
-        RunAtLoad = true;
-      };
     };
 
     sync-dotnet-docs = {
+      interval = 36000;
       command = ''${pkgs.bash}/bin/bash -c "if [ -d /Users/patrick/Documents/GitHub/dotnet-docs ] ; then ${boundedGit} --git-dir /Users/patrick/Documents/GitHub/dotnet-docs/.git --work-tree '/Users/patrick/Documents/GitHub/dotnet-docs' fetch origin ; fi"'';
-      serviceConfig = {
-        KeepAlive = false;
-        UserName = "patrick";
-        StartInterval = 36000;
-        RunAtLoad = true;
-      };
     };
+  };
+
+  # launchd appends to the jobs' logs and reopens them on every run, so newsyslog can rotate
+  # them without signalling anyone (`N`; by default it would HUP syslogd).
+  system.newsyslog = {
+    enable = true;
+    files.periodic-jobs = [
+      {
+        logfilename = "${jobLogDir}/*.log";
+        owner = "patrick";
+        group = "staff";
+        mode = "600";
+        count = 5;
+        size = "1024";
+        flags = ["G" "N" "Z"];
+      }
+    ];
   };
 
   # because of Determinate
