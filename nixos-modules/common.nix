@@ -1,5 +1,5 @@
 # Settings shared by every NixOS host.
-{
+{pkgs, ...}: {
   nixpkgs.config.allowUnfree = true;
 
   hardware.graphics.enable = true;
@@ -21,6 +21,8 @@
   users.mutableUsers = true;
   users.users.patrick = {
     isNormalUser = true;
+    # `programs.zsh.enable` alone doesn't change the login shell; NixOS defaults to Bash.
+    shell = pkgs.zsh;
     extraGroups = ["wheel" "networkmanager"];
   };
 
