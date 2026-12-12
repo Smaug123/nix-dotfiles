@@ -1,5 +1,5 @@
-{nixpkgs, ...}: {
-  home.packages = [nixpkgs.firefox nixpkgs.wl-clipboard];
+{pkgs, ...}: {
+  home.packages = [pkgs.firefox pkgs.wl-clipboard];
 
   wayland.windowManager.sway = {
     enable = true;
@@ -7,13 +7,13 @@
       focus = {followMouse = false;};
       modifier = "Mod4";
       terminal = "alacritty";
-      menu = "${nixpkgs.fuzzel}/bin/fuzzel";
+      menu = "${pkgs.fuzzel}/bin/fuzzel";
       window = {border = 5;};
       bars = [
-        {command = "${nixpkgs.waybar}/bin/waybar";}
+        {command = "${pkgs.waybar}/bin/waybar";}
       ];
     };
-    extraConfig = builtins.replaceStrings ["@@WL-COPY@@" "@@GRIM@@" "@@SLURP@@" "@@WPCTL@@"] ["${nixpkgs.wl-clipboard}/bin/wl-copy" "${nixpkgs.grim}/bin/grim" "${nixpkgs.slurp}/bin/slurp" "${nixpkgs.wireplumber}/bin/wpctl"] (builtins.readFile ./sway.conf);
+    extraConfig = builtins.replaceStrings ["@@WL-COPY@@" "@@GRIM@@" "@@SLURP@@" "@@WPCTL@@"] ["${pkgs.wl-clipboard}/bin/wl-copy" "${pkgs.grim}/bin/grim" "${pkgs.slurp}/bin/slurp" "${pkgs.wireplumber}/bin/wpctl"] (builtins.readFile ./sway.conf);
   };
 
   programs.waybar = {
@@ -157,7 +157,7 @@
             "car" = "";
             "default" = ["" "" ""];
           };
-          "on-click" = "${nixpkgs.pavucontrol}/bin/pavucontrol";
+          "on-click" = "${pkgs.pavucontrol}/bin/pavucontrol";
         };
         "custom/media" = {
           "format" = "{icon} {text}";
@@ -169,7 +169,7 @@
           };
           "escape" = true;
           "exec" = let
-            python = nixpkgs.python312.withPackages (ppkgs: [ppkgs.pygobject3]);
+            python = pkgs.python312.withPackages (ppkgs: [ppkgs.pygobject3]);
           in "${python}/bin/python ${./modules/waybar/mediaplayer.py} 2> /dev/null";
         };
         "custom/power" = {
@@ -196,9 +196,9 @@
   };
 
   services.gpg-agent = {
-    enable = nixpkgs.stdenv.hostPlatform.isLinux;
+    enable = pkgs.stdenv.hostPlatform.isLinux;
     # pinentry-qt pops up a GUI dialog under Wayland, and falls back to curses on a bare TTY.
-    pinentry.package = nixpkgs.pinentry-qt;
+    pinentry.package = pkgs.pinentry-qt;
     # Cache the passphrase effectively forever (~400 days), like pinentry-mac + Keychain on Darwin.
     # defaultCacheTtl is reset on every use; maxCacheTtl is a hard cap counted from first entry.
     defaultCacheTtl = 34560000;
@@ -210,8 +210,8 @@
     timeouts = [
       {
         timeout = 600;
-        command = "${nixpkgs.sway}/bin/swaymsg 'output * power off'";
-        resumeCommand = "${nixpkgs.sway}/bin/swaymsg 'output * power on'";
+        command = "${pkgs.sway}/bin/swaymsg 'output * power off'";
+        resumeCommand = "${pkgs.sway}/bin/swaymsg 'output * power on'";
       }
     ];
   };

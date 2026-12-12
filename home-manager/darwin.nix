@@ -1,25 +1,26 @@
 {
-  nixpkgs,
+  pkgs,
   username,
-  dotnet,
   whisper,
   ...
-}: {
+}: let
+  whisperPkgs = whisper.packages.${pkgs.stdenv.hostPlatform.system};
+in {
   imports = [./rider ./modules/safari-widget.nix];
 
   rider = {
     enable = true;
     username = username;
-    dotnet = dotnet;
+    dotnet = pkgs.dotnet-sdk_8;
   };
 
   home.packages = [
-    whisper.default
-    whisper.normalize
+    whisperPkgs.default
+    whisperPkgs.normalize
     # "Damaged and can't be opened"
-    #nixpkgs.bcompare
-    #nixpkgs.gdb
-    #nixpkgs.handbrake
+    #pkgs.bcompare
+    #pkgs.gdb
+    #pkgs.handbrake
   ];
 
   programs.vscode = {
@@ -37,8 +38,8 @@
 
   programs.zsh = {
     shellAliases = {
-      cmake = "cmake -DCMAKE_MAKE_PROGRAM=${nixpkgs.gnumake}/bin/make -DCMAKE_AR=${nixpkgs.darwin.cctools}/bin/ar -DCMAKE_RANLIB=${nixpkgs.darwin.cctools}/bin/ranlib -DGMP_INCLUDE_DIR=${nixpkgs.gmp.dev}/include/ -DGMP_LIBRARIES=${nixpkgs.gmp}/lib/libgmp.10.dylib";
-      ar = "${nixpkgs.darwin.cctools}/bin/ar";
+      cmake = "cmake -DCMAKE_MAKE_PROGRAM=${pkgs.gnumake}/bin/make -DCMAKE_AR=${pkgs.darwin.cctools}/bin/ar -DCMAKE_RANLIB=${pkgs.darwin.cctools}/bin/ranlib -DGMP_INCLUDE_DIR=${pkgs.gmp.dev}/include/ -DGMP_LIBRARIES=${pkgs.gmp}/lib/libgmp.10.dylib";
+      ar = "${pkgs.darwin.cctools}/bin/ar";
     };
   };
 

@@ -1,10 +1,7 @@
 {
-  nixpkgs,
+  pkgs,
   machinename,
   username,
-  mbsync,
-  dotnet,
-  secretsPath,
   ...
 }: {
   # Let Home Manager install and manage itself.
@@ -36,11 +33,7 @@
     ./modules/ripgrep.nix
     ./modules/rust.nix
     ./modules/posix-sh.nix
-    (import ./modules/mail.nix
-      {
-        inherit mbsync secretsPath;
-        pkgs = nixpkgs;
-      })
+    ./modules/mail.nix
   ];
 
   programs.fzf = {
@@ -66,7 +59,7 @@
         name = "Smaug123";
       };
       commit.gpgsign = true;
-      gpg.program = "${nixpkgs.gnupg}/bin/gpg";
+      gpg.program = "${pkgs.gnupg}/bin/gpg";
       user.signingkey =
         if machinename == "darwin"
         then "6D71064924BE1245"
@@ -113,9 +106,9 @@
         addIgnoredFile = false;
       };
       "filter \"lfs\"" = {
-        clean = "${nixpkgs.git-lfs}/bin/git-lfs clean -- %f";
-        smudge = "${nixpkgs.git-lfs}/bin/git-lfs smudge --skip -- %f";
-        process = "${nixpkgs.git-lfs}/bin/git-lfs filter-process";
+        clean = "${pkgs.git-lfs}/bin/git-lfs clean -- %f";
+        smudge = "${pkgs.git-lfs}/bin/git-lfs smudge --skip -- %f";
+        process = "${pkgs.git-lfs}/bin/git-lfs filter-process";
         required = true;
       };
       merge = {
@@ -137,9 +130,9 @@
 
   programs.vscode = {
     enable = false;
-    package = nixpkgs.vscode;
+    package = pkgs.vscode;
     profiles.default = {
-      extensions = import ./vscode-extensions.nix {pkgs = nixpkgs;};
+      extensions = import ./vscode-extensions.nix {inherit pkgs;};
       enableExtensionUpdateCheck = true;
       enableUpdateCheck = true;
       userSettings = {
@@ -151,7 +144,7 @@
           "**/*.olean" = true;
           "**/result" = true;
         };
-        "git.path" = "${nixpkgs.git}/bin/git";
+        "git.path" = "${pkgs.git}/bin/git";
         "update.mode" = "none";
         "explorer.confirmDelete" = false;
       };
@@ -163,11 +156,11 @@
   };
 
   programs.neovim = let
-    debugPyEnv = nixpkgs.python3.withPackages (ps: [ps.debugpy]);
-    codelldb = nixpkgs.vscode-extensions.vadimcn.vscode-lldb;
+    debugPyEnv = pkgs.python3.withPackages (ps: [ps.debugpy]);
+    codelldb = pkgs.vscode-extensions.vadimcn.vscode-lldb;
     codelldbPath = "${codelldb}/share/vscode/extensions/vadimcn.vscode-lldb/adapter/codelldb";
     liblldbPath = "${codelldb}/share/vscode/extensions/vadimcn.vscode-lldb/lldb/lib/liblldb.${
-      if nixpkgs.stdenv.hostPlatform.isDarwin
+      if pkgs.stdenv.hostPlatform.isDarwin
       then "dylib"
       else "so"
     }";
@@ -175,49 +168,49 @@
     enable = true;
     plugins = [
       {
-        plugin = nixpkgs.vimPlugins.nvim-web-devicons;
+        plugin = pkgs.vimPlugins.nvim-web-devicons;
       }
       {
-        plugin = nixpkgs.vimPlugins.mini-nvim;
+        plugin = pkgs.vimPlugins.mini-nvim;
       }
       {
-        plugin = nixpkgs.vimPlugins.satellite-nvim;
+        plugin = pkgs.vimPlugins.satellite-nvim;
       }
       {
-        plugin = nixpkgs.vimPlugins.nvim-lightbulb;
+        plugin = pkgs.vimPlugins.nvim-lightbulb;
         type = "lua";
         config = builtins.readFile ./nvim/nvim-lightbulb.lua;
       }
       {
-        plugin = nixpkgs.vimPlugins.lean-nvim;
+        plugin = pkgs.vimPlugins.lean-nvim;
         type = "lua";
         config = builtins.readFile ./nvim/lean.lua;
       }
       {
-        plugin = nixpkgs.vimPlugins.which-key-nvim;
+        plugin = pkgs.vimPlugins.which-key-nvim;
         type = "lua";
         config = builtins.readFile ./nvim/which-key.lua;
       }
       {
-        plugin = nixpkgs.vimPlugins.tokyonight-nvim;
+        plugin = pkgs.vimPlugins.tokyonight-nvim;
         config = builtins.readFile ./nvim/tokyonight.lua;
         type = "lua";
       }
       {
-        plugin = nixpkgs.vimPlugins.nvim-treesitter.withAllGrammars;
+        plugin = pkgs.vimPlugins.nvim-treesitter.withAllGrammars;
         config = builtins.readFile ./nvim/treesitter.lua;
         type = "lua";
       }
       {
-        plugin = nixpkgs.vimPlugins.nvim-lspconfig;
+        plugin = pkgs.vimPlugins.nvim-lspconfig;
         config = builtins.readFile ./nvim/lspconfig.lua;
         type = "lua";
       }
-      nixpkgs.vimPlugins.telescope-nvim
-      nixpkgs.vimPlugins.tagbar
-      nixpkgs.vimPlugins.fzf-vim
+      pkgs.vimPlugins.telescope-nvim
+      pkgs.vimPlugins.tagbar
+      pkgs.vimPlugins.fzf-vim
       {
-        plugin = nixpkgs.vimPlugins.roslyn-nvim;
+        plugin = pkgs.vimPlugins.roslyn-nvim;
         config = builtins.readFile ./nvim/roslyn-nvim.lua;
         type = "lua";
       }
@@ -226,10 +219,10 @@
           name = "venv-selector.nvim";
           rev = "2ad34f36d498ff5193ea10f79c87688bd5284172";
         in
-          nixpkgs.vimUtils.buildVimPlugin {
+          pkgs.vimUtils.buildVimPlugin {
             pname = name;
             version = rev;
-            src = nixpkgs.fetchFromGitHub {
+            src = pkgs.fetchFromGitHub {
               owner = "linux-cultist";
               repo = name;
               rev = rev;
@@ -240,27 +233,27 @@
         type = "lua";
       }
       # {
-      #   plugin = nixpkgs.vimPlugins.Ionide-vim;
+      #   plugin = pkgs.vimPlugins.Ionide-vim;
       #   type = "lua";
       #   config = builtins.readFile ./nvim/ionide-vim.lua;
       # }
       {
-        plugin = nixpkgs.vimPlugins.chadtree;
+        plugin = pkgs.vimPlugins.chadtree;
         config = builtins.readFile ./nvim/chadtree.lua;
         type = "lua";
       }
       {
-        plugin = nixpkgs.vimPlugins.rustaceanvim;
+        plugin = pkgs.vimPlugins.rustaceanvim;
         config = builtins.replaceStrings ["%CODELLDB_PATH%" "%LIBLLDB_PATH%"] [codelldbPath liblldbPath] (builtins.readFile ./nvim/rustaceanvim.lua);
         type = "lua";
       }
       {
-        plugin = nixpkgs.vimPlugins.nvim-dap;
+        plugin = pkgs.vimPlugins.nvim-dap;
         config = builtins.readFile ./nvim/nvim-dap.lua;
         type = "lua";
       }
       {
-        plugin = nixpkgs.vimPlugins.nvim-dap-python;
+        plugin = pkgs.vimPlugins.nvim-dap-python;
         config = builtins.replaceStrings ["%PYTHONENV%"] ["${debugPyEnv}"] (builtins.readFile ./nvim/nvim-dap-python.lua);
         type = "lua";
       }
@@ -278,76 +271,76 @@
     ];
     withRuby = true;
 
-    initLua = builtins.readFile ./nvim/build-utils.lua + "\n" + (builtins.replaceStrings ["_CURL_"] ["${nixpkgs.curl}/bin/curl"] (builtins.readFile ./nvim/dotnet.lua)) + "\n" + builtins.readFile ./nvim/init.lua + "\n" + builtins.readFile ./nvim/python.lua;
+    initLua = builtins.readFile ./nvim/build-utils.lua + "\n" + (builtins.replaceStrings ["_CURL_"] ["${pkgs.curl}/bin/curl"] (builtins.readFile ./nvim/dotnet.lua)) + "\n" + builtins.readFile ./nvim/init.lua + "\n" + builtins.readFile ./nvim/python.lua;
   };
 
   home.packages =
     [
-      nixpkgs.jq
-      nixpkgs.difftastic
-      nixpkgs.syncthing
-      nixpkgs.dockerfile-language-server
-      nixpkgs.vscode-langservers-extracted
-      nixpkgs.hadolint
-      nixpkgs.yaml-language-server
-      nixpkgs.netcoredbg
-      nixpkgs.nil
-      nixpkgs.fsautocomplete
-      nixpkgs.wget
-      nixpkgs.yt-dlp
-      nixpkgs.lldb
-      nixpkgs.hledger
-      nixpkgs.hledger-web
-      dotnet
-      nixpkgs.elan
-      nixpkgs.asciinema
-      nixpkgs.git-lfs
-      nixpkgs.imagemagick
-      nixpkgs.nixpkgs-fmt
-      nixpkgs.age
-      nixpkgs.pyright
-      nixpkgs.woodpecker-agent
-      nixpkgs.lynx
-      nixpkgs.ffmpeg
-      nixpkgs.bat
-      nixpkgs.pandoc
-      nixpkgs.fd
-      nixpkgs.lua-language-server
-      nixpkgs.gnupg
-      nixpkgs.gh
-      nixpkgs.clang-tools
-      nixpkgs.deno
-      nixpkgs.yazi
-      nixpkgs.font-awesome
-      nixpkgs.gopls
-      nixpkgs.go
-      nixpkgs.libiconv
-      nixpkgs.codex
-      nixpkgs.uv
+      pkgs.jq
+      pkgs.difftastic
+      pkgs.syncthing
+      pkgs.dockerfile-language-server
+      pkgs.vscode-langservers-extracted
+      pkgs.hadolint
+      pkgs.yaml-language-server
+      pkgs.netcoredbg
+      pkgs.nil
+      pkgs.fsautocomplete
+      pkgs.wget
+      pkgs.yt-dlp
+      pkgs.lldb
+      pkgs.hledger
+      pkgs.hledger-web
+      pkgs.dotnet-sdk_8
+      pkgs.elan
+      pkgs.asciinema
+      pkgs.git-lfs
+      pkgs.imagemagick
+      pkgs.nixpkgs-fmt
+      pkgs.age
+      pkgs.pyright
+      pkgs.woodpecker-agent
+      pkgs.lynx
+      pkgs.ffmpeg
+      pkgs.bat
+      pkgs.pandoc
+      pkgs.fd
+      pkgs.lua-language-server
+      pkgs.gnupg
+      pkgs.gh
+      pkgs.clang-tools
+      pkgs.deno
+      pkgs.yazi
+      pkgs.font-awesome
+      pkgs.gopls
+      pkgs.go
+      pkgs.libiconv
+      pkgs.codex
+      pkgs.uv
     ]
     ++ (
-      if nixpkgs.stdenv.hostPlatform.isDarwin
+      if pkgs.stdenv.hostPlatform.isDarwin
       then [
-        nixpkgs.coreutils-prefixed
+        pkgs.coreutils-prefixed
       ]
       else []
     )
     ++ (
-      if nixpkgs.stdenv.hostPlatform.isLinux
+      if pkgs.stdenv.hostPlatform.isLinux
       then [
-        nixpkgs.protonmail-bridge
-        nixpkgs.pinentry-qt
-        nixpkgs.signal-desktop
-        nixpkgs.keepassxc
+        pkgs.protonmail-bridge
+        pkgs.pinentry-qt
+        pkgs.signal-desktop
+        pkgs.keepassxc
       ]
       else []
     )
     ++ (
       if machinename == "capybara"
       then [
-        nixpkgs.steam-run
-        nixpkgs.discord-canary
-        nixpkgs.anki-bin
+        pkgs.steam-run
+        pkgs.discord-canary
+        pkgs.anki-bin
       ]
       else []
     );

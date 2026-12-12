@@ -1,9 +1,9 @@
 {
   pkgs,
-  mbsync,
   secretsPath,
   ...
 }: let
+  mbsync = import ../../mbsync.nix {inherit pkgs;};
   deobfuscate = str: let
     lib = pkgs.lib;
     base64Table =
