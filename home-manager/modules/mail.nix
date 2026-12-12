@@ -72,8 +72,13 @@ in {
     # named gmail-client-app.txt immediately next to the intended destination
     # secret file (the arg to mutt-oauth2.py in the invocation):
     # so here it would be /path/to/gmail-client-app.txt .
-    # Run `./mail/mutt-oauth2.py /path/to/secret --authorize --verbose` once manually,
-    # and that will populate /path/to/secret.
+    # Run `./mail/mutt-oauth2.py /path/to/secret --authorize --authflow localhostauthcode --verbose`
+    # once manually, and that will populate /path/to/secret. Use the same command to replace a
+    # refresh token that Google rejects with `invalid_grant`.
+    # Don't use the `authcode` flow: its redirect URI, urn:ietf:wg:oauth:2.0:oob, is one Google
+    # no longer accepts.
+    # While the consent screen's publishing status is "Testing", Google expires refresh tokens
+    # after 7 days; publish the app ("In production"; it needn't be verified for your own use).
     # I've left it unencrypted here; the original uses GPG to store it encrypted at rest.
     passwordCommand = ''${pkgs.python3}/bin/python ${./mail/mutt-oauth2.py} ${secretsPath}/gmail.txt'';
     realName = "Patrick Stevens";
