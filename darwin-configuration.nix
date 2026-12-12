@@ -164,4 +164,6 @@ in {
       yt-dlp = p.yt-dlp.override {ffmpeg-headless = p.ffmpeg;};
     })
   ];
+
+  home-manager.users.patrick.programs.git.settings.user.signingkey = "6D71064924BE1245";
 }

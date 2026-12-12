@@ -1,15 +1,6 @@
-{
-  pkgs,
-  machinename,
-  username,
-  ...
-}: {
+{pkgs, ...}: {
   # Let Home Manager install and manage itself.
   programs.home-manager.enable = true;
-
-  # Home Manager needs a bit of information about you and the
-  # paths it should manage.
-  home.username = username;
 
   # This value determines the Home Manager release that your
   # configuration is compatible with. This helps avoid breakage
@@ -60,14 +51,6 @@
       };
       commit.gpgsign = true;
       gpg.program = "${pkgs.gnupg}/bin/gpg";
-      user.signingkey =
-        if machinename == "darwin"
-        then "6D71064924BE1245"
-        else if machinename == "earthworm"
-        then "6E8B1BA1148AD7C9"
-        else if machinename == "capybara"
-        then "AE90453E879DBCFA"
-        else throw "unrecognised machine name!";
       core = {
         autocrlf = "input";
       };
@@ -332,15 +315,6 @@
         pkgs.pinentry-qt
         pkgs.signal-desktop
         pkgs.keepassxc
-      ]
-      else []
-    )
-    ++ (
-      if machinename == "capybara"
-      then [
-        pkgs.steam-run
-        pkgs.discord-canary
-        pkgs.anki-bin
       ]
       else []
     );

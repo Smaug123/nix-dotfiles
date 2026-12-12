@@ -29,17 +29,13 @@ in let
 in {
   options = {
     rider.enable = lib.mkOption {default = false;};
-    rider.username = lib.mkOption {
-      type = lib.types.str;
-      example = "Patrick";
-    };
     rider.dotnet = lib.mkOption {default = pkgs.dotnet-sdk;};
   };
 
   config = lib.mkIf config.rider.enable {
     home.activation.jetbrains-rider-settings = lib.hm.dag.entryAfter ["writeBoundary"] ''
 
-      dest="/Users/${config.rider.username}/Library/Application Support/JetBrains"
+      dest="${config.home.homeDirectory}/Library/Application Support/JetBrains"
       if [ -e "$dest" ]; then
         find "$dest" -maxdepth 1 -type d -name 'Rider*' -exec sh -c '${riderconfig}/link.sh "$0"' {} \;
       fi

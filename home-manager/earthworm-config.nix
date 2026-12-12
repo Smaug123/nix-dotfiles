@@ -67,6 +67,8 @@
     extraGroups = ["wheel" "networkmanager"];
   };
 
+  home-manager.users.patrick.programs.git.settings.user.signingkey = "6E8B1BA1148AD7C9";
+
   environment.systemPackages = [
     pkgs.brightnessctl
     pkgs.vim

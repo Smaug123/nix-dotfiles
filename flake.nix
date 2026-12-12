@@ -39,9 +39,6 @@
   in {
     nixosConfigurations = {
       capybara = nixpkgs.lib.nixosSystem {
-        specialArgs = {
-          username = "patrick";
-        };
         modules = [
           ./home-manager/capybara-config.nix
           ./nixos-modules/user-groups-exist.nix
@@ -50,11 +47,6 @@
           {
             home-manager.useGlobalPkgs = true;
             home-manager.useUserPackages = true;
-            home-manager.extraSpecialArgs = {
-              username = "patrick";
-              secretsPath = "/home/patrick/.secrets/";
-              machinename = "capybara";
-            };
             home-manager.users.patrick.imports = [./home-manager/linux.nix ./home-manager/home.nix];
           }
         ];
@@ -69,11 +61,6 @@
           {
             home-manager.useGlobalPkgs = true;
             home-manager.useUserPackages = true;
-            home-manager.extraSpecialArgs = {
-              username = "patrick";
-              secretsPath = "/home/patrick/.secrets/";
-              machinename = "earthworm";
-            };
             home-manager.users.patrick.imports = [./home-manager/linux.nix ./home-manager/home.nix];
           }
         ];
@@ -91,12 +78,7 @@
           {
             home-manager.useGlobalPkgs = true;
             home-manager.useUserPackages = true;
-            home-manager.extraSpecialArgs = {
-              inherit whisper;
-              username = "patrick";
-              secretsPath = "/Users/patrick/.secrets/";
-              machinename = "darwin";
-            };
+            home-manager.extraSpecialArgs = {inherit whisper;};
             home-manager.users.patrick.imports = [./home-manager/darwin.nix ./home-manager/home.nix];
           }
         ];
