@@ -258,7 +258,7 @@ in {
   launchd.user.agents = {
     loki = agent {
       name = "loki";
-      dirs = ["${lokiDir}/chunks" "${lokiDir}/rules"];
+      dirs = ["${lokiDir}/chunks" "${lokiDir}/rules" "${lokiDir}/compactor"];
       exec = "${pkgs.grafana-loki}/bin/loki -config.file=${lokiConfig}";
     };
 
