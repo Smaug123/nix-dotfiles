@@ -12,8 +12,6 @@
   alloyDir = "${stateDir}/Alloy";
   grafanaDir = "${stateDir}/Grafana";
   grafanaSecretsDir = "${grafanaDir}/secrets";
-  grafanaDatasourcePath = "${grafanaDir}/provisioning/datasources/lgtm.yaml";
-  grafanaDashboardProviderPath = "${grafanaDir}/provisioning/dashboards/lgtm.yaml";
   grafanaAdminPasswordFile = "${grafanaSecretsDir}/admin-password";
   grafanaSecretKeyFile = "${grafanaSecretsDir}/secret-key";
 
@@ -267,7 +265,7 @@
     data         = ${grafanaDir}/data
     logs         = ${grafanaDir}/logs
     plugins      = ${grafanaDir}/plugins
-    provisioning = ${grafanaDir}/provisioning
+    provisioning = ${grafanaProvisioning}
 
     [security]
     admin_user     = admin
@@ -330,35 +328,52 @@
           path: ${dashboardsDir}
   '';
 
-  bootstrap = inner: ''
-    ${pkgs.bash}/bin/bash -c "set -e ; \
-      mkdir -p '${lokiDir}/chunks' '${lokiDir}/rules' ; \
-      mkdir -p '${tempoDir}/traces' '${tempoDir}/wal' '${tempoDir}/generator/wal' ; \
-      mkdir -p '${mimirDir}/data' '${mimirDir}/blocks' '${mimirDir}/tsdb-sync' \
-               '${mimirDir}/tsdb' '${mimirDir}/ruler' '${mimirDir}/compactor' ; \
-      mkdir -p '${alloyDir}' ; \
-      mkdir -p '${grafanaDir}/data' '${grafanaDir}/logs' '${grafanaDir}/plugins' \
-               '${grafanaDir}/provisioning/datasources' '${grafanaDir}/provisioning/dashboards' \
-               '${grafanaSecretsDir}' ; \
-      chmod 700 '${grafanaSecretsDir}' ; \
-      if [ ! -e '${grafanaAdminPasswordFile}' ] ; then \
-        ${pkgs.openssl}/bin/openssl rand -hex 32 | ${pkgs.coreutils}/bin/tr -d '\n' > '${grafanaAdminPasswordFile}' ; \
-      fi ; \
-      if [ ! -e '${grafanaSecretKeyFile}' ] ; then \
-        ${pkgs.openssl}/bin/openssl rand -hex 32 | ${pkgs.coreutils}/bin/tr -d '\n' > '${grafanaSecretKeyFile}' ; \
-      fi ; \
-      chmod 400 '${grafanaAdminPasswordFile}' '${grafanaSecretKeyFile}' ; \
-      rm -f '${grafanaDatasourcePath}' ; \
-      cp '${datasourcesYaml}' '${grafanaDatasourcePath}' ; \
-      chmod 644 '${grafanaDatasourcePath}' ; \
-      rm -f '${grafanaDashboardProviderPath}' ; \
-      cp '${dashboardProviderYaml}' '${grafanaDashboardProviderPath}' ; \
-      chmod 644 '${grafanaDashboardProviderPath}' ; \
-      exec ${inner}"
+  # Grafana only reads its provisioning directory, so it can live in the store.
+  grafanaProvisioning = pkgs.runCommand "lgtm-grafana-provisioning" {} ''
+    mkdir -p $out/datasources $out/dashboards
+    cp ${datasourcesYaml} $out/datasources/lgtm.yaml
+    cp ${dashboardProviderYaml} $out/dashboards/lgtm.yaml
   '';
 
-  agent = name: cmd: {
-    command = bootstrap "${cmd} > /tmp/${name}.log 2>&1";
+  # Creates the secret file named by $1, unless it already exists, with fresh random contents.
+  # The file appears fully written or not at all, and an existing secret is never replaced.
+  createSecret = pkgs.writeShellApplication {
+    name = "create-secret";
+    runtimeInputs = [pkgs.coreutils pkgs.openssl];
+    text = ''
+      target=$1
+      if [ -e "$target" ]; then
+        exit 0
+      fi
+      umask 077
+      tmp=$(mktemp "$(dirname -- "$target")/.new.XXXXXX")
+      trap 'rm -f -- "$tmp"' EXIT
+      openssl rand -hex 32 | tr -d '\n' > "$tmp"
+      chmod 400 "$tmp"
+      # link(2) fails rather than replace an existing file; a concurrent creator that loses the
+      # race keeps the winner's secret.
+      ln -T -- "$tmp" "$target" || [ -e "$target" ]
+    '';
+  };
+
+  # Each agent prepares only the state it owns, then becomes its service.
+  agent = {
+    name,
+    dirs,
+    setup ? "",
+    exec,
+  }: let
+    start = pkgs.writeShellApplication {
+      name = "${name}-start";
+      runtimeInputs = [pkgs.coreutils];
+      text = ''
+        mkdir -p ${lib.escapeShellArgs dirs}
+        ${setup}
+        exec ${exec}
+      '';
+    };
+  in {
+    command = "${lib.getExe start} > /tmp/${name}.log 2>&1";
     serviceConfig = {
       KeepAlive = true;
       RunAtLoad = true;
@@ -375,14 +390,39 @@ in {
   '';
 
   launchd.user.agents = {
-    loki = agent "loki" "${pkgs.grafana-loki}/bin/loki -config.file=${lokiConfig}";
+    loki = agent {
+      name = "loki";
+      dirs = ["${lokiDir}/chunks" "${lokiDir}/rules"];
+      exec = "${pkgs.grafana-loki}/bin/loki -config.file=${lokiConfig}";
+    };
 
-    tempo = agent "tempo" "${pkgs.tempo}/bin/tempo --config.file=${tempoConfig}";
+    tempo = agent {
+      name = "tempo";
+      dirs = ["${tempoDir}/traces" "${tempoDir}/wal" "${tempoDir}/generator/wal"];
+      exec = "${pkgs.tempo}/bin/tempo --config.file=${tempoConfig}";
+    };
 
-    mimir = agent "mimir" "${pkgs.mimir}/bin/mimir --config.file=${mimirConfig}";
+    mimir = agent {
+      name = "mimir";
+      dirs = map (d: "${mimirDir}/${d}") ["data" "blocks" "tsdb-sync" "tsdb" "ruler" "compactor"];
+      exec = "${pkgs.mimir}/bin/mimir --config.file=${mimirConfig}";
+    };
 
-    alloy = agent "alloy" "${pkgs.grafana-alloy}/bin/alloy run ${alloyConfig} --server.http.listen-addr=127.0.0.1:12345 --storage.path=${lib.escapeShellArg alloyDir}";
+    alloy = agent {
+      name = "alloy";
+      dirs = [alloyDir];
+      exec = "${pkgs.grafana-alloy}/bin/alloy run ${alloyConfig} --server.http.listen-addr=127.0.0.1:12345 --storage.path=${lib.escapeShellArg alloyDir}";
+    };
 
-    grafana = agent "grafana" "${pkgs.grafana}/bin/grafana server -homepath ${pkgs.grafana}/share/grafana -config ${grafanaIni}";
+    grafana = agent {
+      name = "grafana";
+      dirs = ["${grafanaDir}/data" "${grafanaDir}/logs" "${grafanaDir}/plugins" grafanaSecretsDir];
+      setup = ''
+        chmod 700 ${lib.escapeShellArg grafanaSecretsDir}
+        ${lib.getExe createSecret} ${lib.escapeShellArg grafanaAdminPasswordFile}
+        ${lib.getExe createSecret} ${lib.escapeShellArg grafanaSecretKeyFile}
+      '';
+      exec = "${pkgs.grafana}/bin/grafana server -homepath ${pkgs.grafana}/share/grafana -config ${grafanaIni}";
+    };
   };
 }
