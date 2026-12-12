@@ -329,8 +329,9 @@
   '';
 
   # Grafana only reads its provisioning directory, so it can live in the store.
+  # It logs an error at startup for each of plugins/ and alerting/ that is missing, so those exist, empty.
   grafanaProvisioning = pkgs.runCommand "lgtm-grafana-provisioning" {} ''
-    mkdir -p $out/datasources $out/dashboards
+    mkdir -p $out/datasources $out/dashboards $out/plugins $out/alerting
     cp ${datasourcesYaml} $out/datasources/lgtm.yaml
     cp ${dashboardProviderYaml} $out/dashboards/lgtm.yaml
   '';
