@@ -120,7 +120,7 @@ in {
         {"__address__" = "127.0.0.1:9100",  "job" = "node"},
       ]
       forward_to      = [prometheus.remote_write.mimir.receiver]
-      scrape_interval = "15s"
+      scrape_interval = "60s"
     }
 
     // --- logs: tail systemd-journal, forward to Loki ---------------------

@@ -51,7 +51,7 @@
         {"__address__" = "127.0.0.1:12345", "job" = "alloy"},
       ]
       forward_to      = [prometheus.remote_write.mimir.receiver]
-      scrape_interval = "15s"
+      scrape_interval = "60s"
     }
 
     // --- logs: tail periodic launchd jobs' logs, forward to Loki ----------
