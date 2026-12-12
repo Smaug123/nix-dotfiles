@@ -72,7 +72,7 @@ in {
     # named gmail-client-app.txt immediately next to the intended destination
     # secret file (the arg to mutt-oauth2.py in the invocation):
     # so here it would be /path/to/gmail-client-app.txt .
-    # Run `./mail/mutt-oauth2.py /path/to/secret --authorize --authflow localhostauthcode --verbose`
+    # Run `python3 ./mail/mutt-oauth2.py /path/to/secret --authorize --authflow localhostauthcode --verbose`
     # once manually, and that will populate /path/to/secret. Use the same command to replace a
     # refresh token that Google rejects with `invalid_grant`.
     # Don't use the `authcode` flow: its redirect URI, urn:ietf:wg:oauth:2.0:oob, is one Google

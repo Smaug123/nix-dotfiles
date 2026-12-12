@@ -84,6 +84,11 @@ ap.add_argument('--authflow', help='authcode | localhostauthcode | devicecode')
 ap.add_argument('-t', '--test', action='store_true', help='test IMAP/POP/SMTP endpoints')
 args = ap.parse_args()
 
+# The script isn't executable in the store, and Google no longer accepts the `authcode` flow's
+# redirect URI, so spell out a command that works.
+REAUTHORIZE = (f'python3 {Path(sys.argv[0]).resolve()} {Path(args.tokenfile).resolve()} '
+               '--authorize --authflow localhostauthcode --verbose')
+
 token = {}
 path = Path(args.tokenfile)
 if path.exists():
@@ -129,7 +134,7 @@ if args.debug:
     log('Obtained from token file:', json.dumps(redacted(token)))
 if not token:
     if not args.authorize:
-        sys.exit('You must run script with "--authorize" at least once.')
+        sys.exit(f'You must authorize at least once: {REAUTHORIZE}')
     log('Available app and endpoint registrations:', *registrations)
     token['registration'] = ask('OAuth2 registration: ')
     token['authflow'] = ask('Preferred OAuth2 flow ("authcode" or "localhostauthcode" '
@@ -321,7 +326,7 @@ if not access_token_valid():
         log('NOTICE: Invalid or expired access token; using refresh token '
             'to obtain new access token.')
     if not token['refresh_token']:
-        sys.exit('ERROR: No refresh token. Run script with "--authorize".')
+        sys.exit(f'ERROR: No refresh token. Authorize with: {REAUTHORIZE}')
     p = baseparams.copy()
     p.update({'client_secret': registration['client_secret'],
               'refresh_token': token['refresh_token'],
@@ -339,7 +344,7 @@ if not access_token_valid():
         log(response['error'])
         if 'error_description' in response:
             log(response['error_description'])
-        log('Perhaps refresh token invalid. Try running once with "--authorize"')
+        log(f'Perhaps refresh token invalid. Authorize again with: {REAUTHORIZE}')
         sys.exit(1)
     update_tokens(response)
 
