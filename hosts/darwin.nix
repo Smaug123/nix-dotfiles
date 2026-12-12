@@ -55,10 +55,6 @@ in {
   programs.zsh.promptInit = "";
   programs.gnupg.agent.enable = true;
 
-  # Use a custom configuration.nix location.
-  # $ darwin-rebuild switch -I darwin-config=$HOME/.config/nixpkgs/darwin/configuration.nix
-  environment.darwinConfig = "$HOME/.nixpkgs/darwin-configuration.nix";
-
   # User agents (~/Library/LaunchAgents, run in the primary user's GUI domain), not
   # `launchd.agents`: those go in /Library/LaunchAgents and run as whoever logs in, ignoring
   # `UserName` (launchd.plist(5): it only applies to the system domain).
