@@ -49,6 +49,25 @@
       };
     };
 
+  # One alert per job, firing while the job has had no successful run for three of its intervals,
+  # and at least 15 minutes, so that a single transient failure of a minutely job doesn't fire it.
+  # That covers a job that keeps failing and one that has stopped running. Expect these to fire
+  # briefly after the Mac wakes, until each job's first run.
+  periodicJobRules = jobs: {
+    name = "periodic-jobs";
+    rules =
+      pkgs.lib.mapAttrsToList (name: {interval, ...}: let
+        window = "${toString (pkgs.lib.max 900 (3 * interval))}s";
+      in {
+        alert = "PeriodicJobNotSucceeding";
+        # Matches the line that runPeriodicJob writes.
+        expr = ''absent_over_time({job="launchd"} |= "periodic_job=" | logfmt | periodic_job="${name}" | exit_status="0" [${window}])'';
+        labels.periodic_job = name;
+        annotations.summary = "${name} has not succeeded in the last ${window}; see ${jobLogDir}/${name}.*.log";
+      })
+      jobs;
+  };
+
   periodicJobs = {
     mbsync-btinternet = {
       interval = 60;
@@ -118,6 +137,7 @@ in {
   # `launchd.agents`: those go in /Library/LaunchAgents and run as whoever logs in, ignoring
   # `UserName` (launchd.plist(5): it only applies to the system domain).
   launchd.user.agents = builtins.mapAttrs periodicJob periodicJobs;
+  lgtm.lokiRuleGroups = [(periodicJobRules periodicJobs)];
 
   # launchd appends to the jobs' logs and reopens them on every run, so newsyslog can rotate
   # them without signalling anyone (`N`; by default it would HUP syslogd).

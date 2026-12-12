@@ -1,4 +1,5 @@
 {
+  config,
   lib,
   pkgs,
   ...
@@ -30,7 +31,18 @@
     # The APFS Data volume is large enough that 90% full can still leave tens of GiB free.
     lokiWalDiskFullThreshold = 0.99;
   };
-  lokiConfig = yaml "loki.yaml" settings.loki;
+  # Loki's ruler reads rule files from <directory>/<tenant>/; without auth_enabled, the tenant is
+  # "fake". The ruler only reads this directory, so it can live in the store.
+  lokiRulesDir = pkgs.runCommand "loki-rules" {} ''
+    mkdir -p $out/fake
+    cp ${yaml "rules.yaml" {groups = config.lgtm.lokiRuleGroups;}} $out/fake/rules.yaml
+  '';
+  lokiConfig = yaml "loki.yaml" (lib.recursiveUpdate settings.loki {
+    ruler.storage = {
+      type = "local";
+      local.directory = lokiRulesDir;
+    };
+  });
   tempoConfig = yaml "tempo.yaml" settings.tempo;
   mimirConfig = yaml "mimir.yaml" settings.mimir;
 
@@ -246,49 +258,60 @@
     };
   };
 in {
-  # Have Determinate Nix (both the daemon and the CLI, which each read this file) send OpenTelemetry
-  # traces to Alloy's OTLP/HTTP receiver, which forwards them to Tempo. Merged with the lines that
-  # rosetta-builder.nix contributes. The daemon reads this only at startup:
-  #   sudo launchctl kickstart -k system/systems.determinate.nix-daemon
-  environment.etc."nix/nix.custom.conf".text = ''
-    otlp = true
-    otlp-endpoint = http://127.0.0.1:4318
-  '';
+  options.lgtm.lokiRuleGroups = lib.mkOption {
+    type = lib.types.listOf (lib.types.attrsOf lib.types.anything);
+    default = [];
+    description = ''
+      Prometheus-style rule groups, with LogQL expressions, for Loki's ruler to evaluate.
+      No Alertmanager is configured, so alerts show in Grafana's alert list and notify no one.
+    '';
+  };
 
-  launchd.user.agents = {
-    loki = agent {
-      name = "loki";
-      dirs = ["${lokiDir}/chunks" "${lokiDir}/rules" "${lokiDir}/compactor"];
-      exec = "${pkgs.grafana-loki}/bin/loki -config.file=${lokiConfig}";
-    };
+  config = {
+    # Have Determinate Nix (both the daemon and the CLI, which each read this file) send OpenTelemetry
+    # traces to Alloy's OTLP/HTTP receiver, which forwards them to Tempo. Merged with the lines that
+    # rosetta-builder.nix contributes. The daemon reads this only at startup:
+    #   sudo launchctl kickstart -k system/systems.determinate.nix-daemon
+    environment.etc."nix/nix.custom.conf".text = ''
+      otlp = true
+      otlp-endpoint = http://127.0.0.1:4318
+    '';
 
-    tempo = agent {
-      name = "tempo";
-      dirs = ["${tempoDir}/traces" "${tempoDir}/wal" "${tempoDir}/generator/wal"];
-      exec = "${pkgs.tempo}/bin/tempo --config.file=${tempoConfig}";
-    };
+    launchd.user.agents = {
+      loki = agent {
+        name = "loki";
+        dirs = ["${lokiDir}/chunks" "${lokiDir}/compactor"];
+        exec = "${pkgs.grafana-loki}/bin/loki -config.file=${lokiConfig}";
+      };
 
-    mimir = agent {
-      name = "mimir";
-      dirs = map (d: "${mimirDir}/${d}") ["data" "blocks" "tsdb-sync" "tsdb" "ruler" "compactor"];
-      exec = "${pkgs.mimir}/bin/mimir --config.file=${mimirConfig}";
-    };
+      tempo = agent {
+        name = "tempo";
+        dirs = ["${tempoDir}/traces" "${tempoDir}/wal" "${tempoDir}/generator/wal"];
+        exec = "${pkgs.tempo}/bin/tempo --config.file=${tempoConfig}";
+      };
 
-    alloy = agent {
-      name = "alloy";
-      dirs = [alloyDir];
-      exec = "${pkgs.grafana-alloy}/bin/alloy run ${alloyConfig} --server.http.listen-addr=127.0.0.1:12345 --storage.path=${lib.escapeShellArg alloyDir} --disable-reporting";
-    };
+      mimir = agent {
+        name = "mimir";
+        dirs = map (d: "${mimirDir}/${d}") ["data" "blocks" "tsdb-sync" "tsdb" "ruler" "compactor"];
+        exec = "${pkgs.mimir}/bin/mimir --config.file=${mimirConfig}";
+      };
 
-    grafana = agent {
-      name = "grafana";
-      dirs = ["${grafanaDir}/data" "${grafanaDir}/logs" "${grafanaDir}/plugins" grafanaSecretsDir];
-      setup = ''
-        chmod 700 ${lib.escapeShellArg grafanaSecretsDir}
-        ${lib.getExe createSecret} ${lib.escapeShellArg grafanaAdminPasswordFile}
-        ${lib.getExe createSecret} ${lib.escapeShellArg grafanaSecretKeyFile}
-      '';
-      exec = "${pkgs.grafana}/bin/grafana server -homepath ${pkgs.grafana}/share/grafana -config ${grafanaIni}";
+      alloy = agent {
+        name = "alloy";
+        dirs = [alloyDir];
+        exec = "${pkgs.grafana-alloy}/bin/alloy run ${alloyConfig} --server.http.listen-addr=127.0.0.1:12345 --storage.path=${lib.escapeShellArg alloyDir} --disable-reporting";
+      };
+
+      grafana = agent {
+        name = "grafana";
+        dirs = ["${grafanaDir}/data" "${grafanaDir}/logs" "${grafanaDir}/plugins" grafanaSecretsDir];
+        setup = ''
+          chmod 700 ${lib.escapeShellArg grafanaSecretsDir}
+          ${lib.getExe createSecret} ${lib.escapeShellArg grafanaAdminPasswordFile}
+          ${lib.getExe createSecret} ${lib.escapeShellArg grafanaSecretKeyFile}
+        '';
+        exec = "${pkgs.grafana}/bin/grafana server -homepath ${pkgs.grafana}/share/grafana -config ${grafanaIni}";
+      };
     };
   };
 }
