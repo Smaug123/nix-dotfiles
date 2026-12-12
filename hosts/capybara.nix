@@ -45,6 +45,7 @@ in {
   networking.hostName = "capybara";
 
   home-manager.users.patrick = {
+    machine.laptop = false;
     programs.git.settings.user.signingkey = "AE90453E879DBCFA";
     home.packages = [
       pkgs.steam-run
