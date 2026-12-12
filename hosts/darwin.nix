@@ -33,37 +33,8 @@
       StandardErrorPath = "${jobLogDir}/${name}.err.log";
     };
   };
-in {
-  imports = [
-    ../darwin-modules/observability.nix
-    ../darwin-modules/rosetta-builder.nix
-  ];
 
-  # List packages installed in system profile. To search by name, run:
-  # $ nix-env -qaP | grep wget
-
-  environment.systemPackages = [
-    pkgs.coreutils
-    pkgs.git
-    pkgs.python3
-  ];
-
-  users.users.patrick = {
-    home = "/Users/patrick";
-    name = "patrick";
-  };
-
-  # This line is required; otherwise, on shell startup, you won't have Nix stuff in the PATH.
-  programs.zsh.enable = true;
-  programs.zsh.enableGlobalCompInit = false;
-  programs.zsh.enableBashCompletion = false;
-  programs.zsh.promptInit = "";
-  programs.gnupg.agent.enable = true;
-
-  # User agents (~/Library/LaunchAgents, run in the primary user's GUI domain), not
-  # `launchd.agents`: those go in /Library/LaunchAgents and run as whoever logs in, ignoring
-  # `UserName` (launchd.plist(5): it only applies to the system domain).
-  launchd.user.agents = builtins.mapAttrs periodicJob {
+  periodicJobs = {
     mbsync-btinternet = {
       interval = 60;
       command = "${mbsync}/bin/mbsync BTInternet";
@@ -101,6 +72,37 @@ in {
       command = ''${pkgs.bash}/bin/bash -c "if [ -d /Users/patrick/Documents/GitHub/dotnet-docs ] ; then ${boundedGit} --git-dir /Users/patrick/Documents/GitHub/dotnet-docs/.git --work-tree '/Users/patrick/Documents/GitHub/dotnet-docs' fetch origin ; fi"'';
     };
   };
+in {
+  imports = [
+    ../darwin-modules/observability.nix
+    ../darwin-modules/rosetta-builder.nix
+  ];
+
+  # List packages installed in system profile. To search by name, run:
+  # $ nix-env -qaP | grep wget
+
+  environment.systemPackages = [
+    pkgs.coreutils
+    pkgs.git
+    pkgs.python3
+  ];
+
+  users.users.patrick = {
+    home = "/Users/patrick";
+    name = "patrick";
+  };
+
+  # This line is required; otherwise, on shell startup, you won't have Nix stuff in the PATH.
+  programs.zsh.enable = true;
+  programs.zsh.enableGlobalCompInit = false;
+  programs.zsh.enableBashCompletion = false;
+  programs.zsh.promptInit = "";
+  programs.gnupg.agent.enable = true;
+
+  # User agents (~/Library/LaunchAgents, run in the primary user's GUI domain), not
+  # `launchd.agents`: those go in /Library/LaunchAgents and run as whoever logs in, ignoring
+  # `UserName` (launchd.plist(5): it only applies to the system domain).
+  launchd.user.agents = builtins.mapAttrs periodicJob periodicJobs;
 
   # launchd appends to the jobs' logs and reopens them on every run, so newsyslog can rotate
   # them without signalling anyone (`N`; by default it would HUP syslogd).
