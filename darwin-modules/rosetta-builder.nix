@@ -48,6 +48,12 @@
 
     PATH=/root/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH
 
+    # The image's nix.conf, passwd and group are symlinks into its Nix store. Replace them with
+    # copies, so that writing to them doesn't modify a store path.
+    for f in /etc/nix/nix.conf /etc/passwd /etc/group; do
+      if [ -L "$f" ]; then cp --remove-destination "$(readlink -f "$f")" "$f"; fi
+    done
+
     cat > /etc/nix/nix.conf <<'CONF'
     build-users-group = nixbld
     trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
