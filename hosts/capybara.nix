@@ -6,6 +6,17 @@
   grafanaSecretsDir = "/var/lib/grafana/secrets";
   grafanaAdminPasswordFile = "${grafanaSecretsDir}/admin-password";
   grafanaSecretKeyFile = "${grafanaSecretsDir}/secret-key";
+  observability = import ../shared-modules/observability-settings.nix {
+    lokiDir = "/var/lib/loki";
+    tempoDir = "/var/lib/tempo";
+    mimirDir = "/var/lib/mimir";
+    tempoOtlp = {
+      grpc = "127.0.0.1:4317";
+      http = "127.0.0.1:4318";
+    };
+    # Loki's default.
+    lokiWalDiskFullThreshold = 0.9;
+  };
 in {
   imports = [
     ../hardware/capybara.nix
@@ -67,157 +78,17 @@ in {
 
   services.loki = {
     enable = true;
-    configuration = {
-      auth_enabled = false;
-      server = {
-        http_listen_address = "127.0.0.1";
-        http_listen_port = 3100;
-        grpc_listen_address = "127.0.0.1";
-        grpc_listen_port = 9096;
-      };
-      common = {
-        path_prefix = "/var/lib/loki";
-        replication_factor = 1;
-        # Otherwise the address is auto-detected from eth0/en0/lo, none of which is usable here.
-        # The ring setting alone isn't enough: memberlist-kv still auto-detects unless this is
-        # set, and at boot lo can briefly lack an address while NetworkManager takes it over.
-        instance_addr = "127.0.0.1";
-        ring = {
-          kvstore.store = "inmemory";
-          instance_addr = "127.0.0.1";
-        };
-        storage.filesystem = {
-          chunks_directory = "/var/lib/loki/chunks";
-          rules_directory = "/var/lib/loki/rules";
-        };
-      };
-      # Otherwise the querier sends results back to the frontend on an auto-detected LAN
-      # address, but gRPC only listens on 127.0.0.1, so every query hangs.
-      frontend.address = "127.0.0.1";
-      schema_config.configs = [
-        {
-          from = "2024-01-01";
-          store = "tsdb";
-          object_store = "filesystem";
-          schema = "v13";
-          index = {
-            prefix = "index_";
-            period = "24h";
-          };
-        }
-      ];
-      analytics.reporting_enabled = false;
-    };
+    configuration = observability.loki;
   };
 
   services.tempo = {
     enable = true;
-    settings = {
-      server = {
-        http_listen_address = "127.0.0.1";
-        http_listen_port = 3200;
-        grpc_listen_address = "127.0.0.1";
-        grpc_listen_port = 9097;
-      };
-      distributor.receivers.otlp.protocols = {
-        grpc.endpoint = "127.0.0.1:4317";
-        http.endpoint = "127.0.0.1:4318";
-      };
-      # Tempo 3 defaults these to /var/tempo, which the sandboxed unit can't write to.
-      live_store = {
-        wal.path = "/var/lib/tempo/live-store/traces";
-        shutdown_marker_dir = "/var/lib/tempo/live-store/shutdown-marker";
-      };
-      backend_scheduler.local_work_path = "/var/lib/tempo/backend-scheduler";
-      storage.trace = {
-        backend = "local";
-        local.path = "/var/lib/tempo/traces";
-        wal.path = "/var/lib/tempo/wal";
-      };
-      # Powers the Explore Traces app's rate()/breakdown queries (TraceQL metrics),
-      # which otherwise fail with "error finding generators: empty ring" — the
-      # metrics-generator is a separate opt-in component, not enabled by
-      # configuring the trace-ingestion path alone. Runs in-process (single
-      # `target=all` binary), so it joins the same in-memory ring automatically.
-      metrics_generator = {
-        registry.external_labels.source = "tempo";
-        storage = {
-          path = "/var/lib/tempo/generator/wal";
-          remote_write = [
-            {
-              url = "http://127.0.0.1:9009/api/v1/push";
-              send_exemplars = true;
-            }
-          ];
-        };
-      };
-      overrides.defaults.metrics_generator.processors = ["service-graphs" "span-metrics"];
-      usage_report.reporting_enabled = false;
-    };
+    settings = observability.tempo;
   };
 
   services.mimir = {
     enable = true;
-    configuration = {
-      target = "all";
-      multitenancy_enabled = false;
-      server = {
-        http_listen_address = "127.0.0.1";
-        http_listen_port = 9009;
-        grpc_listen_address = "127.0.0.1";
-        grpc_listen_port = 9098;
-      };
-      common = {
-        storage = {
-          backend = "filesystem";
-          filesystem.dir = "/var/lib/mimir/data";
-        };
-      };
-      blocks_storage = {
-        filesystem.dir = "/var/lib/mimir/blocks";
-        bucket_store.sync_dir = "/var/lib/mimir/tsdb-sync";
-        tsdb.dir = "/var/lib/mimir/tsdb";
-      };
-      ruler_storage = {
-        backend = "filesystem";
-        filesystem.dir = "/var/lib/mimir/ruler";
-      };
-      compactor.data_dir = "/var/lib/mimir/compactor";
-      # Both default to paths relative to the working directory, which systemd sets to
-      # /var/lib/mimir; spelt out, they no longer depend on that.
-      activity_tracker.filepath = "/var/lib/mimir/metrics-activity.log";
-      ruler.rule_path = "/var/lib/mimir/data-ruler";
-      ingester.ring = {
-        replication_factor = 1;
-        instance_addr = "127.0.0.1";
-        kvstore.store = "inmemory";
-      };
-      distributor.ring = {
-        instance_addr = "127.0.0.1";
-        kvstore.store = "inmemory";
-      };
-      store_gateway.sharding_ring = {
-        replication_factor = 1;
-        instance_addr = "127.0.0.1";
-        kvstore.store = "inmemory";
-      };
-      ruler.ring = {
-        instance_addr = "127.0.0.1";
-        kvstore.store = "inmemory";
-      };
-      # Mimir 3 also starts rings for these; unpinned, they fail at boot looking for
-      # an address on eth0/en0 (and the querier ring defaults to memberlist).
-      querier.ring = {
-        instance_addr = "127.0.0.1";
-        kvstore.store = "inmemory";
-      };
-      compactor.sharding_ring = {
-        instance_addr = "127.0.0.1";
-        kvstore.store = "inmemory";
-      };
-      frontend.address = "127.0.0.1";
-      usage_stats.enabled = false;
-    };
+    configuration = observability.mimir;
   };
 
   services.prometheus.exporters.node = {
