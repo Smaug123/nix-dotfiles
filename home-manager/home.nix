@@ -91,7 +91,7 @@
       "filter \"lfs\"" = {
         clean = "${pkgs.git-lfs}/bin/git-lfs clean -- %f";
         smudge = "${pkgs.git-lfs}/bin/git-lfs smudge --skip -- %f";
-        process = "${pkgs.git-lfs}/bin/git-lfs filter-process";
+        process = "${pkgs.git-lfs}/bin/git-lfs filter-process --skip";
         required = true;
       };
       merge = {
