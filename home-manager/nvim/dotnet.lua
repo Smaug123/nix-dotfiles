@@ -889,17 +889,26 @@ local function compare_versions(a, b)
 	end
 end
 
+-- Every curl invocation is bounded in time, so that an unresponsive server can neither freeze the
+-- editor (synchronous requests) nor leave a callback pending forever (asynchronous requests).
 ---@param url string
+---@return string[]
 ---@nodiscard
-local function curl_sync(url)
-	local command = string.format("_CURL_ --silent --compressed --fail '%s'", url)
-	local response = vim.fn.system(command)
-	if vim.v.shell_error ~= 0 then
-		print("Failed to fetch " .. url)
+local function curl_command(url)
+	return { "_CURL_", "--silent", "--compressed", "--fail", "--connect-timeout", "5", "--max-time", "15", url }
+end
+
+---@param url string
+---@param result vim.SystemCompleted
+---@return table|nil
+---@nodiscard
+local function decode_curl_result(url, result)
+	if result.code ~= 0 or result.signal ~= 0 then
+		print(string.format("Failed to fetch %s (curl exit code %d, signal %d)", url, result.code, result.signal))
 		return nil
 	end
-	local success, decoded = pcall(vim.fn.json_decode, response)
-	if not success then
+	local success, decoded = pcall(vim.json.decode, result.stdout)
+	if not success or type(decoded) ~= "table" then
 		print("Failed to decode JSON from curl at " .. url)
 		return nil
 	end
@@ -907,166 +916,120 @@ local function curl_sync(url)
 end
 
 ---@param url string
----@param callback fun(table): nil
+---@return table|nil
+---@nodiscard
+local function curl_sync(url)
+	return decode_curl_result(url, vim.system(curl_command(url), { text = true }):wait())
+end
+
+-- The callbacks waiting on each in-flight asynchronous request, keyed by URL.
+---@type table<string, (fun(decoded: table|nil): nil)[]>
+local _curl_in_flight = {}
+
+-- Calls `callback` exactly once, on the main loop, with the decoded JSON at `url`, or with nil if
+-- the request or the decoding failed. A request for a URL which is already in flight joins that
+-- request rather than starting another.
+---@param url string
+---@param callback fun(decoded: table|nil): nil
 ---@return nil
 local function curl(url, callback)
-	local stdout = vim.uv.new_pipe(false)
-	local stdout_text = ""
-	local handle
-	handle, _ = vim.uv.spawn(
-		"_CURL_",
-		{ args = { "--silent", "--compressed", "--fail", url }, stdio = { nil, stdout, nil } },
-		vim.schedule_wrap(function(code, _)
-			stdout:read_stop()
-			stdout:close()
-			if handle and not handle:is_closing() then
-				handle:close()
-			end
-			if code ~= 0 then
-				print("Failed to fetch " .. url)
-			end
-			local success, decoded = pcall(vim.fn.json_decode, stdout_text)
-			if not success then
-				print("Failed to decode JSON from curl at " .. url .. "\n" .. stdout_text)
-			end
-			callback(decoded)
-		end)
-	)
-	vim.uv.read_start(stdout, function(err, data)
-		assert(not err, err)
-		if data then
-			stdout_text = stdout_text .. data
-		end
-	end)
-end
-
-local _nugetIndex
-local _packageBaseAddress
-
----@param callback fun(): nil
-local function populate_nuget_api(callback)
-	if _nugetIndex ~= nil then
-		callback()
-	end
-	local url = string.format("https://api.nuget.org/v3/index.json")
-	local function handle(decoded)
-		local default_nuget_reg = "https://api.nuget.org/v3/registration5-semver1/"
-		local default_base_address = "https://api.nuget.org/v3-flatcontainer/"
-
-		if not decoded then
-			print("Failed to fetch NuGet index; falling back to default")
-			_nugetIndex = default_nuget_reg
-			_packageBaseAddress = default_base_address
-		else
-			local resources = decoded["resources"]
-			if resources == nil then
-				print("Failed to parse: " .. decoded .. tostring(decoded))
-				for k, v in pairs(decoded) do
-					print(k .. ": " .. tostring(v))
-				end
-				callback()
-				return
-			end
-
-			local resourceSuccess, regUrl = find(resources, function(o)
-				return o["@type"] == "RegistrationsBaseUrl/3.6.0"
-			end)
-			if not resourceSuccess then
-				print("Failed to find endpoint in NuGet index; falling back to default")
-				_nugetIndex = default_nuget_reg
-			else
-				_nugetIndex = regUrl["@id"]
-			end
-
-			local baseAddrSuccess, baseAddrUrl = find(resources, function(o)
-				return o["@type"] == "PackageBaseAddress/3.0.0"
-			end)
-			if not baseAddrSuccess then
-				print("Failed to find endpoint in NuGet index; falling back to default")
-				_packageBaseAddress = default_base_address
-			else
-				_packageBaseAddress = baseAddrUrl["@id"]
-			end
-		end
-		callback()
-	end
-	curl(url, handle)
-end
-
----@return nil
-local function populate_nuget_api_sync()
-	if _nugetIndex ~= nil then
+	local waiting = _curl_in_flight[url]
+	if waiting ~= nil then
+		table.insert(waiting, callback)
 		return
 	end
-	local url = string.format("https://api.nuget.org/v3/index.json")
-	local decoded = curl_sync(url)
-	local default_nuget_reg = "https://api.nuget.org/v3/registration5-semver1/"
-	local default_base_address = "https://api.nuget.org/v3-flatcontainer/"
+	waiting = { callback }
+	_curl_in_flight[url] = waiting
 
-	if not decoded then
-		print("Failed to fetch NuGet index; falling back to default")
-		_nugetIndex = default_nuget_reg
-		_packageBaseAddress = default_base_address
-	else
-		local resources = decoded["resources"]
-
-		local resourceSuccess, regUrl = find(resources, function(o)
-			return o["@type"] == "RegistrationsBaseUrl/3.6.0"
-		end)
-		if not resourceSuccess then
-			print("Failed to find endpoint in NuGet index; falling back to default")
-			_nugetIndex = default_nuget_reg
-		else
-			_nugetIndex = regUrl["@id"]
+	---@param decoded table|nil
+	local function complete(decoded)
+		assert(_curl_in_flight[url] == waiting, "in-flight request for " .. url .. " was replaced")
+		_curl_in_flight[url] = nil
+		-- Schedule each separately, so that one callback throwing does not starve the others.
+		for _, cb in ipairs(waiting) do
+			vim.schedule(function()
+				cb(decoded)
+			end)
 		end
+	end
 
-		local baseAddrSuccess, baseAddrUrl = find(resources, function(o)
-			return o["@type"] == "PackageBaseAddress/3.0.0"
+	local spawned, err = pcall(vim.system, curl_command(url), { text = true }, function(result)
+		vim.schedule(function()
+			complete(decode_curl_result(url, result))
 		end)
-		if not baseAddrSuccess then
-			print("Failed to find endpoint in NuGet index; falling back to default")
-			_packageBaseAddress = default_base_address
-		else
-			_packageBaseAddress = baseAddrUrl["@id"]
-		end
+	end)
+	if not spawned then
+		print("Failed to start curl for " .. url .. ": " .. tostring(err))
+		vim.schedule(function()
+			complete(nil)
+		end)
 	end
 end
 
----@return nil
----@param callback fun(nugetIndex: string): nil
-local function get_nuget_index(callback)
-	populate_nuget_api(function()
-		callback(_nugetIndex)
-	end)
+---@class (exact) NuGetEndpoints
+---@field registrations_base string
+---@field package_base string
+
+---@type NuGetEndpoints
+local default_nuget_endpoints = {
+	registrations_base = "https://api.nuget.org/v3/registration5-semver1/",
+	package_base = "https://api.nuget.org/v3-flatcontainer/",
+}
+
+---@param decoded table|nil The NuGet service index, or nil if it could not be fetched.
+---@return NuGetEndpoints
+---@nodiscard
+local function parse_nuget_service_index(decoded)
+	if decoded == nil or type(decoded["resources"]) ~= "table" then
+		print("Failed to fetch NuGet index; falling back to defaults")
+		return default_nuget_endpoints
+	end
+
+	---@param type_name string
+	---@param default string
+	---@return string
+	local function resource(type_name, default)
+		local found, r = find(decoded["resources"], function(o)
+			return type(o) == "table" and o["@type"] == type_name
+		end)
+		if found and type(r["@id"]) == "string" then
+			return r["@id"]
+		end
+		print("Failed to find " .. type_name .. " endpoint in NuGet index; falling back to default")
+		return default
+	end
+
+	return {
+		registrations_base = resource("RegistrationsBaseUrl/3.6.0", default_nuget_endpoints.registrations_base),
+		package_base = resource("PackageBaseAddress/3.0.0", default_nuget_endpoints.package_base),
+	}
 end
 
----@return nil
----@param callback fun(packageBaseIndex: string): nil
-local function get_package_base_addr(callback)
-	populate_nuget_api(function()
-		callback(_packageBaseAddress)
-	end)
-end
+---@type NuGetEndpoints|nil
+local _nuget_endpoints
 
----@return string
-local function get_package_base_addr_sync()
-	populate_nuget_api_sync()
-	return _packageBaseAddress
+---@return NuGetEndpoints
+local function get_nuget_endpoints_sync()
+	if _nuget_endpoints == nil then
+		_nuget_endpoints = parse_nuget_service_index(curl_sync("https://api.nuget.org/v3/index.json"))
+	end
+	return _nuget_endpoints
 end
 
 local _package_versions_cache = {}
 
+-- Returns the published versions of the package, newest first; empty if they could not be fetched.
+---@param package_base string
 ---@param package_name string
 ---@return NuGetVersion[]
-local function get_package_versions_sync(package_name)
+local function get_package_versions_sync(package_base, package_name)
 	if _package_versions_cache[package_name] ~= nil then
 		return _package_versions_cache[package_name]
 	end
-	local base = get_package_base_addr_sync()
 
-	local url = base .. string.format("%s/index.json", package_name:lower())
+	local url = package_base .. string.format("%s/index.json", package_name:lower())
 	local decoded = curl_sync(url)
-	if not decoded then
+	if decoded == nil or type(decoded.versions) ~= "table" then
 		print("Failed to fetch package versions")
 		return {}
 	end
@@ -1077,34 +1040,6 @@ local function get_package_versions_sync(package_name)
 	end)
 	_package_versions_cache[package_name] = versions
 	return versions
-end
-
----@param package_name string
----@param callback fun(v: NuGetVersion[]): nil
----@return nil
-local function get_package_versions(package_name, callback)
-	if _package_versions_cache[package_name] ~= nil then
-		callback(_package_versions_cache[package_name])
-	end
-
-	local function handle(base)
-		local url = base .. string.format("%s/index.json", package_name:lower())
-		local function handle2(decoded)
-			if not decoded then
-				print("Failed to fetch package versions")
-				callback({})
-			end
-
-			local versions = map(decoded.versions, parse_version)
-			table.sort(versions, function(a, b)
-				return compare_versions(b, a)
-			end)
-			_package_versions_cache[package_name] = versions
-			callback(versions)
-		end
-		curl(url, handle2)
-	end
-	get_package_base_addr(handle)
 end
 
 ---@param version NuGetVersion
@@ -1118,92 +1053,63 @@ end
 -- A map from package to { packageWeDependOn: version }.
 --- @type table<string, table<string, string>>
 local _package_dependency_cache = {}
+
+-- Calls `callback` exactly once with the package's dependencies at that version, or with nil if
+-- they could not be fetched. On a cache hit, the callback runs synchronously.
+---@param registrations_base string
 ---@param package_name string
 ---@param version NuGetVersion
----@param callback fun(result: table<string, string>): nil
+---@param callback fun(result: table<string, string>|nil): nil
 ---@return nil
-local function get_package_dependencies(package_name, version, callback)
-	local key = package_name .. "@" .. nuGetVersionToString(version)
+local function get_package_dependencies(registrations_base, package_name, version, callback)
+	local version_string = nuGetVersionToString(version)
+	local key = package_name .. "@" .. version_string
 	local cache_hit = _package_dependency_cache[key]
 	if cache_hit ~= nil then
 		callback(cache_hit)
 		return
 	end
 
-	local function handle1(index)
-		local url = index .. string.format("%s/%s.json", package_name:lower(), nuGetVersionToString(version):lower())
+	---@param reason string
+	local function fail(reason)
+		print("Failed to get dependencies of " .. key .. ": " .. reason)
+		callback(nil)
+	end
 
-		local function handle(response)
-			if not response then
-				print(
-					"Failed to get dependencies of "
-						.. package_name
-						.. " at version "
-						.. version
-						.. " : unsuccessful response to "
-						.. url
-				)
+	local url = registrations_base .. string.format("%s/%s.json", package_name:lower(), version_string:lower())
+	curl(url, function(registration)
+		if registration == nil then
+			fail("unsuccessful response to " .. url)
+			return
+		end
+
+		local entry_url = registration["catalogEntry"]
+		if type(entry_url) ~= "string" then
+			fail("no catalogEntry in response to " .. url)
+			return
+		end
+
+		curl(entry_url, function(catalog_entry)
+			if catalog_entry == nil then
+				fail("unsuccessful response to " .. entry_url)
 				return
 			end
 
-			local entry_url = response["catalogEntry"]
-			local function handle2(catalog_entry)
-				if not catalog_entry then
-					print(
-						"Failed to get dependencies of "
-							.. package_name
-							.. " at version "
-							.. version
-							.. " : unsuccessful response to "
-							.. entry_url
-					)
-					return
-				end
-
-				local result = {}
-				if catalog_entry["dependencyGroups"] then
-					iter(catalog_entry["dependencyGroups"], function(grp)
-						if grp["dependencies"] then
-							for _, dep in pairs(grp["dependencies"]) do
-								result[dep["id"]] = dep["range"]
-							end
+			local result = {}
+			if catalog_entry["dependencyGroups"] then
+				iter(catalog_entry["dependencyGroups"], function(grp)
+					if grp["dependencies"] then
+						for _, dep in pairs(grp["dependencies"]) do
+							result[dep["id"]] = dep["range"]
 						end
-					end)
-				end
-
-				_package_dependency_cache[key] = result
-
-				callback(result)
+					end
+				end)
 			end
-			curl(entry_url, handle2)
-		end
 
-		curl(url, handle)
-	end
-
-	get_nuget_index(handle1)
-end
-
----@return table<string, NuGetVersion>
----@nodiscard
-local function get_all_package_references()
-	local packages = {}
-	local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
-
-	for _, line in ipairs(lines) do
-		local package_name = line:match('PackageReference Include="([^"]+)"')
-			or line:match('PackageReference Update="([^"]+)"')
-		local version = line:match('Version="([^"]+)"')
-
-		if package_name and version then
-			if not packages[package_name] then
-				packages[package_name] = {}
-			end
-			table.insert(packages[package_name], parse_version(version))
-		end
-	end
-
-	return packages
+			_package_dependency_cache[key] = result
+			callback(result)
+		end)
+	end)
 end
 
 function ClearNuGetDependencyCache()
@@ -1222,51 +1128,6 @@ function PrintNuGetDependencyCache()
 	end
 end
 vim.api.nvim_create_user_command("PrintNuGetDependencyCache", PrintNuGetDependencyCache, {})
-
-local function prefetch_dependencies()
-	local packages = get_all_package_references()
-
-	local function process_package(package_name, versions, callback)
-		local count = #versions
-		for _, version in ipairs(versions) do
-			vim.schedule(function()
-				get_package_dependencies(package_name, version, function(_)
-					count = count - 1
-					if count == 0 then
-						callback()
-					end
-				end)
-			end)
-		end
-	end
-
-	local total_packages = 0
-	for _ in pairs(packages) do
-		total_packages = total_packages + 1
-	end
-
-	local processed_packages = 0
-	for package_name, versions in pairs(packages) do
-		process_package(package_name, versions, function()
-			local function handle(package_versions)
-				if package_versions then
-					process_package(package_name, package_versions, function()
-						processed_packages = processed_packages + 1
-						if processed_packages == total_packages then
-							print("All dependencies prefetched")
-						end
-					end)
-				else
-					processed_packages = processed_packages + 1
-					if processed_packages == total_packages then
-						print("All dependencies prefetched")
-					end
-				end
-			end
-			get_package_versions(package_name, handle)
-		end)
-	end
-end
 
 ---@param v1 NuGetVersion
 ---@param v2 NuGetVersion
@@ -1294,7 +1155,8 @@ vim.api.nvim_create_autocmd("FileType", {
 				print("oh no!")
 			end
 
-			local package_versions = get_package_versions_sync(package_name)
+			local endpoints = get_nuget_endpoints_sync()
+			local package_versions = get_package_versions_sync(endpoints.package_base, package_name)
 
 			if #package_versions == 0 then
 				print("No versions found for the package")
@@ -1326,31 +1188,40 @@ vim.api.nvim_create_autocmd("FileType", {
 					previewer = previewers.new_buffer_previewer({
 						define_preview = function(self, entry, _)
 							local bufnr = self.state.bufnr
-							vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, { "Loading..." })
-							get_package_dependencies(package_name, entry.value, function(package_dependencies)
-								if not package_dependencies then
-									vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, { "No dependencies found" })
-									return
+							---@param lines string[]
+							local function show(lines)
+								-- By the time a response arrives, the previewer may have moved on and deleted this buffer.
+								if vim.api.nvim_buf_is_valid(bufnr) then
+									vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
 								end
+							end
 
-								local display = {}
-								table.insert(
-									display,
-									"Dependencies for "
-										.. package_name
-										.. " at version "
-										.. nuGetVersionToString(entry.value)
-										.. ":"
-								)
-								for dep, range in pairs(package_dependencies) do
-									table.insert(display, dep .. ": " .. range)
+							show({ "Loading..." })
+							get_package_dependencies(
+								endpoints.registrations_base,
+								package_name,
+								entry.value,
+								function(package_dependencies)
+									if not package_dependencies then
+										show({ "Failed to fetch dependencies; see :messages" })
+										return
+									end
+
+									local display = {}
+									table.insert(
+										display,
+										"Dependencies for "
+											.. package_name
+											.. " at version "
+											.. nuGetVersionToString(entry.value)
+											.. ":"
+									)
+									for dep, range in pairs(package_dependencies) do
+										table.insert(display, dep .. ": " .. range)
+									end
+									show(display)
 								end
-								local ok, err = pcall(vim.api.nvim_buf_set_lines, bufnr, 0, -1, false, display)
-								if not ok then
-									-- If we can't set lines, the window's probably gone. Ignore.
-									return
-								end
-							end)
+							)
 						end,
 					}),
 					attach_mappings = function(_, mapping)
@@ -1369,7 +1240,5 @@ vim.api.nvim_create_autocmd("FileType", {
 			{ "<localleader>n", desc = "NuGet" },
 			{ "<localleader>nu", UpdateNuGetVersion, desc = "Upgrade NuGet versions" },
 		}, { buffer = vim.api.nvim_get_current_buf() })
-
-		vim.schedule(prefetch_dependencies)
 	end,
 })
