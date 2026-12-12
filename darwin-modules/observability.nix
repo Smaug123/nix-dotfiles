@@ -38,6 +38,9 @@
     cp ${yaml "rules.yaml" {groups = config.lgtm.lokiRuleGroups;}} $out/fake/rules.yaml
   '';
   lokiConfig = yaml "loki.yaml" (lib.recursiveUpdate settings.loki {
+    # Loki's output goes to /tmp/loki.log (see `agent`), which nothing rotates. At the default
+    # "info" level, Loki logs every rule evaluation's queries, about 30 MB a day.
+    server.log_level = "warn";
     ruler.storage = {
       type = "local";
       local.directory = lokiRulesDir;
