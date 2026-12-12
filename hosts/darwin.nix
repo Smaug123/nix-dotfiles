@@ -91,19 +91,16 @@
       command = ''${pkgs.bash}/bin/bash -c "mkdir -p '/Users/patrick/Library/Application Support/RadicaleBackups' && if [ ! -d '/Users/patrick/Library/Application Support/RadicaleBackups/.git' ] ; then ${boundedGit} clone root@patrickstevens.co.uk:/preserve/radicale/data/.git '/Users/patrick/Library/Application Support/RadicaleBackups'; fi && ${boundedGit} --git-dir '/Users/patrick/Library/Application Support/RadicaleBackups/.git' --work-tree '/Users/patrick/Library/Application Support/RadicaleBackups/' pull"'';
     };
 
+    # Fails, and so alerts, if the checkout is missing or unreadable (e.g. macOS denies access to
+    # ~/Documents), rather than skipping the fetch and reporting success.
     sync-nixpkgs = {
       interval = 36000;
-      command = ''${pkgs.bash}/bin/bash -c "if [ -d /Users/patrick/Documents/GitHub/nixpkgs ] ; then ${boundedGit} --git-dir /Users/patrick/Documents/GitHub/nixpkgs/.git --work-tree '/Users/patrick/Documents/GitHub/nixpkgs/' fetch origin ; fi"'';
+      command = "${boundedGit} -C /Users/patrick/Documents/GitHub/nixpkgs fetch origin";
     };
 
     sync-dotnet-api-docs = {
       interval = 36000;
-      command = ''${pkgs.bash}/bin/bash -c "if [ -d /Users/patrick/Documents/GitHub/dotnet-api-docs ] ; then ${boundedGit} --git-dir /Users/patrick/Documents/GitHub/dotnet-api-docs/.git --work-tree '/Users/patrick/Documents/GitHub/dotnet-api-docs' fetch origin ; fi"'';
-    };
-
-    sync-dotnet-docs = {
-      interval = 36000;
-      command = ''${pkgs.bash}/bin/bash -c "if [ -d /Users/patrick/Documents/GitHub/dotnet-docs ] ; then ${boundedGit} --git-dir /Users/patrick/Documents/GitHub/dotnet-docs/.git --work-tree '/Users/patrick/Documents/GitHub/dotnet-docs' fetch origin ; fi"'';
+      command = "${boundedGit} -C /Users/patrick/Documents/GitHub/dotnet-api-docs fetch origin";
     };
   };
 in {
