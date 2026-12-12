@@ -82,8 +82,8 @@
     # Tempo 3 defaults these to /var/tempo, which a user agent cannot create;
     # the live-store fails to start without them, taking ingest with it.
     live_store = {
-      shutdown_marker_dir = "${tempoDir}/live-store/shutdown";
-      wal.path = "${tempoDir}/live-store/wal";
+      wal.path = "${tempoDir}/live-store/traces";
+      shutdown_marker_dir = "${tempoDir}/live-store/shutdown-marker";
     };
     backend_scheduler.local_work_path = "${tempoDir}/backend-scheduler";
     # Powers the Explore Traces app's rate()/breakdown queries (TraceQL metrics),
