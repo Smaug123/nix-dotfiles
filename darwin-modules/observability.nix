@@ -277,7 +277,7 @@ in {
     alloy = agent {
       name = "alloy";
       dirs = [alloyDir];
-      exec = "${pkgs.grafana-alloy}/bin/alloy run ${alloyConfig} --server.http.listen-addr=127.0.0.1:12345 --storage.path=${lib.escapeShellArg alloyDir}";
+      exec = "${pkgs.grafana-alloy}/bin/alloy run ${alloyConfig} --server.http.listen-addr=127.0.0.1:12345 --storage.path=${lib.escapeShellArg alloyDir} --disable-reporting";
     };
 
     grafana = agent {
