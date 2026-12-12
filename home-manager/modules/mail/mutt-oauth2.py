@@ -54,6 +54,16 @@ def log(*args, **kwargs):
     print(*args, file=sys.stderr, **kwargs)
 
 
+# Values that grant access to the account, and so must never reach stderr, which mbsync's
+# launchd job keeps in a log and ships to Loki.
+SECRET_KEYS = ('access_token', 'refresh_token', 'id_token', 'device_code')
+
+
+def redacted(d):
+    '''A copy of a token file or token-endpoint response that is safe to log.'''
+    return {k: '<redacted>' if k in SECRET_KEYS and v else v for k, v in d.items()}
+
+
 def ask(prompt):
     '''Like input, but prompts on stderr: stdout is reserved for the access token.'''
     log(prompt, end='', flush=True)
@@ -116,7 +126,7 @@ def writetokenfile():
 
 
 if args.debug:
-    log('Obtained from token file:', json.dumps(token))
+    log('Obtained from token file:', json.dumps(redacted(token)))
 if not token:
     if not args.authorize:
         sys.exit('You must run script with "--authorize" at least once.')
@@ -241,10 +251,9 @@ if args.authorize:
         except urllib.error.HTTPError as err:
             log(err.code, err.reason)
             response = err
-        response = response.read()
+        response = json.loads(response.read())
         if args.debug:
-            log(response)
-        response = json.loads(response)
+            log('Response:', json.dumps(redacted(response)))
         if 'error' in response:
             log(response['error'])
             if 'error_description' in response:
@@ -258,10 +267,9 @@ if args.authorize:
         except urllib.error.HTTPError as err:
             log(err.code, err.reason)
             response = err
-        response = response.read()
+        response = json.loads(response.read())
         if args.debug:
-            log(response)
-        response = json.loads(response)
+            log('Response:', json.dumps(redacted(response)))
         if 'error' in response:
             log(response['error'])
             if 'error_description' in response:
@@ -283,10 +291,9 @@ if args.authorize:
             except urllib.error.HTTPError as err:
                 # Not actually always an error, might just mean "keep trying..."
                 response = err
-            response = response.read()
+            response = json.loads(response.read())
             if args.debug:
-                log(response)
-            response = json.loads(response)
+                log('Response:', json.dumps(redacted(response)))
             if 'error' not in response:
                 break
             if response['error'] == 'authorization_declined':
@@ -325,10 +332,9 @@ if not access_token_valid():
     except urllib.error.HTTPError as err:
         log(err.code, err.reason)
         response = err
-    response = response.read()
+    response = json.loads(response.read())
     if args.debug:
-        log(response)
-    response = json.loads(response)
+        log('Response:', json.dumps(redacted(response)))
     if 'error' in response:
         log(response['error'])
         if 'error_description' in response:
