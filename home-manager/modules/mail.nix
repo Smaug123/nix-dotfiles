@@ -138,6 +138,13 @@ in {
         # care that we can only auth to it in plain text.
         AuthMechs = "LOGIN";
       };
+      # The Bridge reports Go's zero time, "01-Jan-0001 00:00:00 +0000", as the INTERNALDATE
+      # of some messages (seen on drafts in "Recovered Messages"). mbsync can't convert year 1,
+      # drops the connection, and every mailbox after that one stops syncing. Without this,
+      # mbsync doesn't ask for INTERNALDATE; neomutt sorts by the Date header anyway.
+      extraConfig.channel = {
+        CopyArrivalDate = "no";
+      };
     };
     realName = "Patrick Stevens";
     passwordCommand =
