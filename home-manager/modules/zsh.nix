@@ -1,8 +1,4 @@
-{
-  lib,
-  pkgs,
-  ...
-}: let
+{pkgs, ...}: let
   zshrc =
     builtins.replaceStrings
     [
@@ -13,10 +9,6 @@
     ]
     (builtins.readFile ./zsh/zshrc);
 in {
-  home.activation.removeZcompdump = lib.hm.dag.entryBefore ["writeBoundary"] ''
-    rm -f ~/.zcompdump*
-  '';
-
   home.packages = [
     pkgs.coreutils
     pkgs.git
@@ -27,7 +19,7 @@ in {
     autocd = true;
     autosuggestion.enable = true;
     enableCompletion = true;
-    completionInit = "autoload -U compinit && compinit -C -D";
+    completionInit = builtins.readFile ./zsh/compinit.zsh;
     history = {
       expireDuplicatesFirst = true;
     };
