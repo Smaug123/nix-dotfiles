@@ -35,6 +35,9 @@
     common = {
       path_prefix = lokiDir;
       replication_factor = 1;
+      # Otherwise memberlist-kv advertises an address auto-detected from en0, which depends on
+      # what network the Mac is on; the ring's instance_addr alone doesn't cover it.
+      instance_addr = "127.0.0.1";
       ring = {
         kvstore.store = "inmemory";
         instance_addr = "127.0.0.1";
@@ -161,6 +164,16 @@
         instance_addr = "127.0.0.1";
         kvstore.store = "inmemory";
       };
+    };
+    # Mimir 3 also starts rings for these; unpinned, they take an address auto-detected
+    # from en0, and the querier ring defaults to memberlist.
+    querier.ring = {
+      instance_addr = "127.0.0.1";
+      kvstore.store = "inmemory";
+    };
+    compactor.sharding_ring = {
+      instance_addr = "127.0.0.1";
+      kvstore.store = "inmemory";
     };
     usage_stats.enabled = false;
   };
