@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Source: https://github.com/Alexays/Waybar/blob/dacecb9b265c1c7c36ee43d17526fa95f4e6596f/resources/custom_modules/power_menu.xml -->
+<!-- Modified: removed the Hibernate item, because no host configures swap or a resume device. -->
 <!-- MIT licence available at https://github.com/Alexays/Waybar/blob/dacecb9b265c1c7c36ee43d17526fa95f4e6596f/LICENSE
 
 MIT License
@@ -29,11 +30,6 @@ SOFTWARE.
     <child>
 		<object class="GtkMenuItem" id="suspend">
 			<property name="label">Suspend</property>
-        </object>
-	</child>
-	<child>
-        <object class="GtkMenuItem" id="hibernate">
-			<property name="label">Hibernate</property>
         </object>
 	</child>
     <child>

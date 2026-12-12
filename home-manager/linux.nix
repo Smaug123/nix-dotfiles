@@ -26,7 +26,7 @@
         spacing = 8;
         modules-left = ["sway/workspaces" "sway/mode" "sway/scratchpad" "custom/media"];
         modules-center = ["sway/window"];
-        modules-right = ["mpd" "idle_inhibitor" "pulseaudio" "network" "power-profiles-daemon" "cpu" "memory" "temperature" "backlight" "keyboard-state" "sway/language" "battery" "battery#bat2" "clock" "tray" "custom/power"];
+        modules-right = ["idle_inhibitor" "pulseaudio" "network" "cpu" "memory" "temperature" "backlight" "keyboard-state" "sway/language" "battery" "battery#bat2" "clock" "tray" "custom/power"];
 
         "keyboard-state" = {
           "numlock" = true;
@@ -47,33 +47,6 @@
           "tooltip" = true;
           "tooltip-format" = "{app}: {title}";
         };
-        "mpd" = {
-          "format" = "{stateIcon} {consumeIcon}{randomIcon}{repeatIcon}{singleIcon}{artist} - {album} - {title} ({elapsedTime:%M:%S}/{totalTime:%M:%S}) ⸨{songPosition}|{queueLength}⸩ {volume}% ";
-          "format-disconnected" = "Disconnected ";
-          "format-stopped" = "{consumeIcon}{randomIcon}{repeatIcon}{singleIcon}Stopped ";
-          "unknown-tag" = "N/A";
-          "interval" = 5;
-          "consume-icons" = {
-            "on" = " ";
-          };
-          "random-icons" = {
-            "off" = "<span color=\"#f53c3c\"></span> ";
-            "on" = " ";
-          };
-          "repeat-icons" = {
-            "on" = " ";
-          };
-          "single-icons" = {
-            "on" = "1 ";
-          };
-          "state-icons" = {
-            "paused" = "";
-            "playing" = "";
-          };
-          "tooltip-format" = "MPD (connected)";
-          "tooltip-format-disconnected" = "MPD (disconnected)";
-        };
-
         "idle_inhibitor" = {
           "format" = "{icon}";
           "format-icons" = {
@@ -120,17 +93,6 @@
         };
         "battery#bat2" = {
           "bat" = "BAT2";
-        };
-        "power-profiles-daemon" = {
-          "format" = "{icon}";
-          "tooltip-format" = "Power profile: {profile}\nDriver: {driver}";
-          "tooltip" = true;
-          "format-icons" = {
-            "default" = "";
-            "performance" = "";
-            "balanced" = "";
-            "power-saver" = "";
-          };
         };
         "network" = {
           "format-wifi" = "{essid} ({signalStrength}%) ";
@@ -181,7 +143,6 @@
             "shutdown" = "shutdown now";
             "reboot" = "reboot";
             "suspend" = "systemctl suspend";
-            "hibernate" = "systemctl hibernate";
           };
         };
       };
