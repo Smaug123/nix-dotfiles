@@ -47,7 +47,10 @@
 
   networking.hostName = "earthworm";
 
-  home-manager.users.patrick.programs.git.settings.user.signingkey = "6E8B1BA1148AD7C9";
+  home-manager.users.patrick = {
+    machine.laptop = true;
+    programs.git.settings.user.signingkey = "6E8B1BA1148AD7C9";
+  };
 
   environment.systemPackages = [
     pkgs.brightnessctl
