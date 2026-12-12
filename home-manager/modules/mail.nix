@@ -3,7 +3,6 @@
   config,
   ...
 }: let
-  mbsync = import ../../pkgs/mbsync.nix {inherit pkgs;};
   secretsPath = "${config.home.homeDirectory}/.secrets/";
   deobfuscate = str: let
     lib = pkgs.lib;
@@ -73,10 +72,15 @@ in {
     # named gmail-client-app.txt immediately next to the intended destination
     # secret file (the arg to mutt-oauth2.py in the invocation):
     # so here it would be /path/to/gmail-client-app.txt .
-    # Run `./mail/mutt-oauth2.py /path/to/secret --authorize --verbose` once manually,
-    # and that will populate /path/to/secret.
+    # Run `python3 ./mail/mutt-oauth2.py /path/to/secret --authorize --authflow localhostauthcode --verbose`
+    # once manually, and that will populate /path/to/secret. Use the same command to replace a
+    # refresh token that Google rejects with `invalid_grant`.
+    # Don't use the `authcode` flow: its redirect URI, urn:ietf:wg:oauth:2.0:oob, is one Google
+    # no longer accepts.
+    # While the consent screen's publishing status is "Testing", Google expires refresh tokens
+    # after 7 days; publish the app ("In production"; it needn't be verified for your own use).
     # I've left it unencrypted here; the original uses GPG to store it encrypted at rest.
-    passwordCommand = ''${pkgs.python3}/bin/python ${./mail/mutt-oauth2.py} ${secretsPath}/gmail.txt 2>/tmp/gmail-passcmd.2.txt'';
+    passwordCommand = ''${pkgs.python3}/bin/python ${./mail/mutt-oauth2.py} ${secretsPath}/gmail.txt'';
     realName = "Patrick Stevens";
   };
 
@@ -139,6 +143,13 @@ in {
         # care that we can only auth to it in plain text.
         AuthMechs = "LOGIN";
       };
+      # The Bridge reports Go's zero time, "01-Jan-0001 00:00:00 +0000", as the INTERNALDATE
+      # of some messages (seen on drafts in "Recovered Messages"). mbsync can't convert year 1,
+      # drops the connection, and every mailbox after that one stops syncing. Without this,
+      # mbsync doesn't ask for INTERNALDATE; neomutt sorts by the Date header anyway.
+      extraConfig.channel = {
+        CopyArrivalDate = "no";
+      };
     };
     realName = "Patrick Stevens";
     passwordCommand =
@@ -161,7 +172,8 @@ in {
     extraConfig = ''
       CopyArrivalDate yes
     '';
-    package = mbsync;
+    # Gmail authenticates with XOAUTH2, which Cyrus SASL only offers through a plugin.
+    package = pkgs.isync.override {withCyrusSaslXoauth2 = true;};
   };
   programs.neomutt = {
     enable = true;

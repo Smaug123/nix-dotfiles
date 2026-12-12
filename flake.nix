@@ -94,6 +94,18 @@
           dontBuild = true;
           doCheck = true;
         };
+      # mutt-oauth2.py is Gmail's PassCmd: its stdout is the password, and its stderr ends up in a
+      # log shipped to Loki. Runs it with --debug against a canned token endpoint and checks that
+      # stdout is exactly the access token and no credential reaches stderr.
+      mutt-oauth2 = system: let
+        pkgs = import nixpkgs {inherit config system;};
+      in
+        pkgs.runCommand "mutt-oauth2-test" {} ''
+          mkdir work
+          ${pkgs.python3}/bin/python3 -I ${./home-manager/modules/mail/mutt-oauth2-test.py} \
+            ${./home-manager/modules/mail/mutt-oauth2.py} work
+          mkdir $out
+        '';
       # Exhaustive test of ./nixos-modules/user-groups-exist.nix: one user for every
       # combination of (declared) primary group and extra groups drawn from a small universe,
       # all evaluated in a single NixOS configuration. The oracle says an extraGroups entry
@@ -155,6 +167,7 @@
           name = system;
           value = {
             fmt-check = fmt-check system;
+            mutt-oauth2 = mutt-oauth2 system;
             user-groups-exist = user-groups-exist system;
           };
         })

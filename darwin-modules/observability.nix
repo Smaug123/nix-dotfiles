@@ -1,4 +1,5 @@
 {
+  config,
   lib,
   pkgs,
   ...
@@ -30,7 +31,21 @@
     # The APFS Data volume is large enough that 90% full can still leave tens of GiB free.
     lokiWalDiskFullThreshold = 0.99;
   };
-  lokiConfig = yaml "loki.yaml" settings.loki;
+  # Loki's ruler reads rule files from <directory>/<tenant>/; without auth_enabled, the tenant is
+  # "fake". The ruler only reads this directory, so it can live in the store.
+  lokiRulesDir = pkgs.runCommand "loki-rules" {} ''
+    mkdir -p $out/fake
+    cp ${yaml "rules.yaml" {groups = config.lgtm.lokiRuleGroups;}} $out/fake/rules.yaml
+  '';
+  lokiConfig = yaml "loki.yaml" (lib.recursiveUpdate settings.loki {
+    # Loki's output goes to /tmp/loki.log (see `agent`), which nothing rotates. At the default
+    # "info" level, Loki logs every rule evaluation's queries, about 30 MB a day.
+    server.log_level = "warn";
+    ruler.storage = {
+      type = "local";
+      local.directory = lokiRulesDir;
+    };
+  });
   tempoConfig = yaml "tempo.yaml" settings.tempo;
   mimirConfig = yaml "mimir.yaml" settings.mimir;
 
@@ -71,6 +86,36 @@
 
     loki.source.file "job_logs" {
       targets    = local.file_match.job_logs.targets
+      forward_to = [loki.process.job_logs.receiver]
+    }
+
+    // Otherwise each line is stamped with the time Alloy reads it, so a job outcome read late, or
+    // read again after Alloy loses its place in the file, would pass for a recent one. Outcome
+    // lines (from hosts/darwin.nix's runPeriodicJob) carry the time the job finished; use that.
+    // A replayed old outcome then lands at its original time (or Loki rejects it as out of
+    // order), outside the window the alert rules look at.
+    // Outcome lines also get their own stream (kind="job_outcome", which the alert rules select
+    // on). Loki rejects a line more than an hour older than the newest in its stream, and the
+    // job's other output is stamped when Alloy reads it, so after Alloy catches up, sharing a
+    // stream with that output would get recent outcomes rejected.
+    loki.process "job_logs" {
+      stage.match {
+        selector = "{job=\"launchd\"} |= \"periodic_job=\""
+
+        stage.static_labels {
+          values = { kind = "job_outcome" }
+        }
+
+        stage.logfmt {
+          mapping = { "time" = "" }
+        }
+
+        stage.timestamp {
+          source = "time"
+          format = "RFC3339"
+        }
+      }
+
       forward_to = [loki.write.loki.receiver]
     }
 
@@ -246,49 +291,60 @@
     };
   };
 in {
-  # Have Determinate Nix (both the daemon and the CLI, which each read this file) send OpenTelemetry
-  # traces to Alloy's OTLP/HTTP receiver, which forwards them to Tempo. Merged with the lines that
-  # rosetta-builder.nix contributes. The daemon reads this only at startup:
-  #   sudo launchctl kickstart -k system/systems.determinate.nix-daemon
-  environment.etc."nix/nix.custom.conf".text = ''
-    otlp = true
-    otlp-endpoint = http://127.0.0.1:4318
-  '';
+  options.lgtm.lokiRuleGroups = lib.mkOption {
+    type = lib.types.listOf (lib.types.attrsOf lib.types.anything);
+    default = [];
+    description = ''
+      Prometheus-style rule groups, with LogQL expressions, for Loki's ruler to evaluate.
+      No Alertmanager is configured, so alerts show in Grafana's alert list and notify no one.
+    '';
+  };
 
-  launchd.user.agents = {
-    loki = agent {
-      name = "loki";
-      dirs = ["${lokiDir}/chunks" "${lokiDir}/rules" "${lokiDir}/compactor"];
-      exec = "${pkgs.grafana-loki}/bin/loki -config.file=${lokiConfig}";
-    };
+  config = {
+    # Have Determinate Nix (both the daemon and the CLI, which each read this file) send OpenTelemetry
+    # traces to Alloy's OTLP/HTTP receiver, which forwards them to Tempo. Merged with the lines that
+    # rosetta-builder.nix contributes. The daemon reads this only at startup:
+    #   sudo launchctl kickstart -k system/systems.determinate.nix-daemon
+    environment.etc."nix/nix.custom.conf".text = ''
+      otlp = true
+      otlp-endpoint = http://127.0.0.1:4318
+    '';
 
-    tempo = agent {
-      name = "tempo";
-      dirs = ["${tempoDir}/traces" "${tempoDir}/wal" "${tempoDir}/generator/wal"];
-      exec = "${pkgs.tempo}/bin/tempo --config.file=${tempoConfig}";
-    };
+    launchd.user.agents = {
+      loki = agent {
+        name = "loki";
+        dirs = ["${lokiDir}/chunks" "${lokiDir}/compactor"];
+        exec = "${pkgs.grafana-loki}/bin/loki -config.file=${lokiConfig}";
+      };
 
-    mimir = agent {
-      name = "mimir";
-      dirs = map (d: "${mimirDir}/${d}") ["data" "blocks" "tsdb-sync" "tsdb" "ruler" "compactor"];
-      exec = "${pkgs.mimir}/bin/mimir --config.file=${mimirConfig}";
-    };
+      tempo = agent {
+        name = "tempo";
+        dirs = ["${tempoDir}/traces" "${tempoDir}/wal" "${tempoDir}/generator/wal"];
+        exec = "${pkgs.tempo}/bin/tempo --config.file=${tempoConfig}";
+      };
 
-    alloy = agent {
-      name = "alloy";
-      dirs = [alloyDir];
-      exec = "${pkgs.grafana-alloy}/bin/alloy run ${alloyConfig} --server.http.listen-addr=127.0.0.1:12345 --storage.path=${lib.escapeShellArg alloyDir} --disable-reporting";
-    };
+      mimir = agent {
+        name = "mimir";
+        dirs = map (d: "${mimirDir}/${d}") ["data" "blocks" "tsdb-sync" "tsdb" "ruler" "compactor"];
+        exec = "${pkgs.mimir}/bin/mimir --config.file=${mimirConfig}";
+      };
 
-    grafana = agent {
-      name = "grafana";
-      dirs = ["${grafanaDir}/data" "${grafanaDir}/logs" "${grafanaDir}/plugins" grafanaSecretsDir];
-      setup = ''
-        chmod 700 ${lib.escapeShellArg grafanaSecretsDir}
-        ${lib.getExe createSecret} ${lib.escapeShellArg grafanaAdminPasswordFile}
-        ${lib.getExe createSecret} ${lib.escapeShellArg grafanaSecretKeyFile}
-      '';
-      exec = "${pkgs.grafana}/bin/grafana server -homepath ${pkgs.grafana}/share/grafana -config ${grafanaIni}";
+      alloy = agent {
+        name = "alloy";
+        dirs = [alloyDir];
+        exec = "${pkgs.grafana-alloy}/bin/alloy run ${alloyConfig} --server.http.listen-addr=127.0.0.1:12345 --storage.path=${lib.escapeShellArg alloyDir} --disable-reporting";
+      };
+
+      grafana = agent {
+        name = "grafana";
+        dirs = ["${grafanaDir}/data" "${grafanaDir}/logs" "${grafanaDir}/plugins" grafanaSecretsDir];
+        setup = ''
+          chmod 700 ${lib.escapeShellArg grafanaSecretsDir}
+          ${lib.getExe createSecret} ${lib.escapeShellArg grafanaAdminPasswordFile}
+          ${lib.getExe createSecret} ${lib.escapeShellArg grafanaSecretKeyFile}
+        '';
+        exec = "${pkgs.grafana}/bin/grafana server -homepath ${pkgs.grafana}/share/grafana -config ${grafanaIni}";
+      };
     };
   };
 }
