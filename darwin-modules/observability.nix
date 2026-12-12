@@ -15,7 +15,7 @@
   grafanaAdminPasswordFile = "${grafanaSecretsDir}/admin-password";
   grafanaSecretKeyFile = "${grafanaSecretsDir}/secret-key";
 
-  # Where darwin-configuration.nix's periodic launchd jobs write their logs.
+  # Where hosts/darwin.nix's periodic launchd jobs write their logs.
   jobLogDir = "${home}/Library/Logs/periodic-jobs";
 
   yaml = (pkgs.formats.yaml {}).generate;

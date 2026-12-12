@@ -3,7 +3,7 @@
   config,
   ...
 }: let
-  mbsync = import ../../mbsync.nix {inherit pkgs;};
+  mbsync = import ../../pkgs/mbsync.nix {inherit pkgs;};
   secretsPath = "${config.home.homeDirectory}/.secrets/";
   deobfuscate = str: let
     lib = pkgs.lib;
