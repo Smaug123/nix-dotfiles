@@ -41,6 +41,7 @@
       capybara = nixpkgs.lib.nixosSystem {
         modules = [
           ./hosts/capybara.nix
+          ./nixos-modules/common.nix
           ./nixos-modules/user-groups-exist.nix
           home-manager.nixosModules.home-manager
           (import ./shared-modules/claude-code.nix {username = "patrick";})
@@ -54,6 +55,7 @@
       earthworm = nixpkgs.lib.nixosSystem {
         modules = [
           ./hosts/earthworm.nix
+          ./nixos-modules/common.nix
           ./nixos-modules/user-groups-exist.nix
           apple-silicon.nixosModules.default
           home-manager.nixosModules.home-manager

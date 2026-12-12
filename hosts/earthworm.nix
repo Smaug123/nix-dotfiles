@@ -3,15 +3,11 @@
     ../hardware/earthworm.nix
   ];
 
-  nixpkgs.config.allowUnfree = true;
-
   hardware.asahi.peripheralFirmwareDirectory = ../firmware;
   hardware.asahi = {
     enable = true;
     setupAsahiSound = true;
   };
-  hardware.graphics.enable = true;
-  hardware.bluetooth.enable = true;
 
   services.actkbd = {
     enable = true;
@@ -44,28 +40,12 @@
     ];
   };
 
-  boot.loader.systemd-boot.enable = true;
   boot.loader.efi.canTouchEfiVariables = false;
   boot.extraModprobeConfig = ''
     options hid_apple iso_layout=0
   '';
 
-  networking = {
-    hostName = "earthworm";
-    networkmanager.enable = true;
-  };
-
-  time.timeZone = "Europe/London";
-
-  programs.sway.enable = true;
-  programs.zsh.enable = true;
-
-  # TODO: work out secrets management for password, then set mutableUsers to false
-  users.mutableUsers = true;
-  users.users.patrick = {
-    isNormalUser = true;
-    extraGroups = ["wheel" "networkmanager"];
-  };
+  networking.hostName = "earthworm";
 
   home-manager.users.patrick.programs.git.settings.user.signingkey = "6E8B1BA1148AD7C9";
 
@@ -79,16 +59,5 @@
     [[ "$(tty)" == /dev/tty1 ]] && export WLR_RENDER_NO_EXPLICIT_SYNC=1 && sway
   '';
 
-  services.openssh.enable = true;
-
   system.stateVersion = "23.11";
-  nix.settings.experimental-features = ["nix-command" "flakes" "ca-derivations"];
-
-  nix.gc.automatic = true;
-  nix.extraOptions = ''
-    auto-optimise-store = true
-    max-jobs = auto
-    keep-outputs = true
-    keep-derivations = true
-  '';
 }
