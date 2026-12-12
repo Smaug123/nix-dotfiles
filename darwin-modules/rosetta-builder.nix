@@ -175,7 +175,12 @@
       ${containerCli} delete --force ${name}
     fi
     if info=$(${containerCli} volume inspect ${storeVolume} 2>/dev/null); then
-      if [ "$(echo "$info" | ${pkgs.jq}/bin/jq -r '.[0].configuration.options.size')" != ${storeSize} ]; then
+      # Deleting the volume empties the store, so do that only on a size we could read.
+      if ! size=$(echo "$info" | ${pkgs.jq}/bin/jq -er '.[0].configuration.options.size | select(type == "string" and . != "")'); then
+        echo "Can't read ${storeVolume}'s size from \`container volume inspect\`; not starting" >&2
+        exit 1
+      fi
+      if [ "$size" != ${storeSize} ]; then
         echo "${storeVolume} isn't ${storeSize}; recreating it, which empties the builder's store"
         ${containerCli} volume delete ${storeVolume}
       fi
