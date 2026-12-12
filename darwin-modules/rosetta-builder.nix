@@ -35,7 +35,13 @@
   trustedKeyConf = "${stateDir}/trusted-public-key.conf";
   # The builder's Nix store. Changing the size recreates the volume, emptying the store.
   storeVolume = "${name}-nix";
-  storeSize = "100G";
+  storeGiB = 100;
+  storeSize = "${toString storeGiB}G";
+  # Whenever the store's free space drops below a tenth of the volume, Nix deletes garbage until a
+  # third is free.
+  gib = 1024 * 1024 * 1024;
+  minFree = storeGiB * gib / 10;
+  maxFree = storeGiB * gib / 3;
 
   containerCli = "/usr/local/bin/container";
   # `nixos/nix:latest` as of 2026-10-22.
@@ -70,6 +76,8 @@
     max-jobs = auto
     trusted-users = root
     secret-key-files = /config/signing-key
+    min-free = ${toString minFree}
+    max-free = ${toString maxFree}
     CONF
 
     # The image's store is at /nix until we mount the volume's store over it.
@@ -88,6 +96,8 @@
     rm -rf /nix-volume/nix/var/nix/profiles
     cp -a /nix/var/nix/profiles /nix-volume/nix/var/nix/profiles
     ${utilLinux}/bin/mount --bind /nix-volume/nix /nix
+    # Give space that garbage collection frees back to the volume's image file on the Mac.
+    ${utilLinux}/bin/mount -o remount,discard /nix-volume
 
     nix-store --realise ${openssh} --add-root /nix/var/nix/gcroots/entrypoint/openssh > /dev/null
 
