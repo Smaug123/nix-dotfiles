@@ -75,8 +75,9 @@ in {
     };
 
     mbsync-gmail = {
-      # Refresh token is 60min long, so do this more often than that!
-      interval = 30;
+      # The PassCmd fetches a fresh access token whenever the stored one has expired, so the
+      # interval only decides how current the mail is.
+      interval = 60;
       command = "${mbsync}/bin/mbsync Gmail";
     };
 
