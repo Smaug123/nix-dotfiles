@@ -10,7 +10,7 @@
       -c http.lowSpeedTime=30 \
       "$@"
   '';
-  mbsync = import ./mbsync.nix {inherit pkgs;};
+  mbsync = import ../pkgs/mbsync.nix {inherit pkgs;};
 
   # Inside ~/Library/Logs (mode 700); launchd creates the directory if missing.
   # darwin-modules/observability.nix ships these logs to Loki.
@@ -30,8 +30,8 @@
   };
 in {
   imports = [
-    ./darwin-modules/observability.nix
-    ./darwin-modules/rosetta-builder.nix
+    ../darwin-modules/observability.nix
+    ../darwin-modules/rosetta-builder.nix
   ];
 
   # List packages installed in system profile. To search by name, run:
@@ -54,10 +54,6 @@ in {
   programs.zsh.enableBashCompletion = false;
   programs.zsh.promptInit = "";
   programs.gnupg.agent.enable = true;
-
-  # Use a custom configuration.nix location.
-  # $ darwin-rebuild switch -I darwin-config=$HOME/.config/nixpkgs/darwin/configuration.nix
-  environment.darwinConfig = "$HOME/.nixpkgs/darwin-configuration.nix";
 
   # User agents (~/Library/LaunchAgents, run in the primary user's GUI domain), not
   # `launchd.agents`: those go in /Library/LaunchAgents and run as whoever logs in, ignoring

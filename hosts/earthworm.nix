@@ -5,7 +5,7 @@
 
   nixpkgs.config.allowUnfree = true;
 
-  hardware.asahi.peripheralFirmwareDirectory = ./../firmware;
+  hardware.asahi.peripheralFirmwareDirectory = ../firmware;
   hardware.asahi = {
     enable = true;
     setupAsahiSound = true;
