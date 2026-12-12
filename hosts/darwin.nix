@@ -111,6 +111,16 @@ in {
         flags = ["G" "N" "Z"];
       }
     ];
+    # One line per deleted store path, so this can get big.
+    files.nix-gc = [
+      {
+        logfilename = "/var/log/nix-gc.log";
+        mode = "644";
+        count = 5;
+        size = "1024";
+        flags = ["N" "Z"];
+      }
+    ];
   };
 
   # because of Determinate
@@ -118,7 +128,22 @@ in {
 
   # Auto upgrade nix package and the daemon service.
   # nix.package = pkgs.nixVersions.stable;
-  # nix.gc.automatic = true;
+
+  # nix-darwin's `nix.gc` refuses to run without `nix.enable`, so this is that module by hand.
+  # It runs as root because the system profile's generations are root's; without
+  # `--delete-older-than`, every old generation stays a GC root forever. This uses Determinate's
+  # own Nix, matching the daemon. launchd runs a job missed during sleep on wake.
+  launchd.daemons.nix-gc.serviceConfig = {
+    ProgramArguments = ["/nix/var/nix/profiles/default/bin/nix-collect-garbage" "--delete-older-than" "30d"];
+    StartCalendarInterval = [
+      {
+        Hour = 3;
+        Minute = 15;
+      }
+    ];
+    StandardOutPath = "/var/log/nix-gc.log";
+    StandardErrorPath = "/var/log/nix-gc.log";
+  };
 
   # Sandbox causes failure: https://github.com/NixOS/nix/issues/4119
   # ignored because of Determinate
