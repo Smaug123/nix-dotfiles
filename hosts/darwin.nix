@@ -123,11 +123,10 @@ in {
     ];
   };
 
-  # because of Determinate
+  # Determinate manages Nix, so nix-darwin's `nix.*` options (other than this) do nothing. Nix's
+  # configuration goes in /etc/nix/nix.custom.conf, which Determinate's nix.conf includes; see
+  # darwin-modules/observability.nix and darwin-modules/rosetta-builder.nix.
   nix.enable = false;
-
-  # Auto upgrade nix package and the daemon service.
-  # nix.package = pkgs.nixVersions.stable;
 
   # nix-darwin's `nix.gc` refuses to run without `nix.enable`, so this is that module by hand.
   # It runs as root because the system profile's generations are root's; without
@@ -145,27 +144,13 @@ in {
     StandardErrorPath = "/var/log/nix-gc.log";
   };
 
-  # Sandbox causes failure: https://github.com/NixOS/nix/issues/4119
-  # ignored because of Determinate
-  # nix.settings.sandbox = false;
-
-  # Optimising store leads to transient build failures https://github.com/NixOS/nix/issues/7273
-  # and syspolicyd lockups https://github.com/nix-darwin/nix-darwin/issues/1307 .
+  # Keep store optimisation off (Nix's default, which Determinate leaves alone): it leads to
+  # transient build failures https://github.com/NixOS/nix/issues/7273 and syspolicyd lockups
+  # https://github.com/nix-darwin/nix-darwin/issues/1307 .
   # Don't run `nix store optimise` periodically either: it hardlinks every store file into
   # /nix/store/.links (over a million entries). The kernel can then report a running Nix binary's
   # path as /nix/store/.links/<hash>, and socketfilterfw scans the executable's directory on every
   # new network flow, so one chatty daemon (syncthing) pinned it at a full core.
-  nix.extraOptions = ''
-    auto-optimise-store = false
-    experimental-features = nix-command flakes
-    extra-experimental-features = ca-derivations
-    max-jobs = auto  # Allow building multiple derivations in parallel
-    keep-outputs = true  # Do not garbage-collect build time-only dependencies (e.g. clang)
-    keep-derivations = true
-    # Allow fetching build results from the Lean Cachix cache
-    trusted-substituters = https://lean4.cachix.org/
-    trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY= lean4.cachix.org-1:mawtxSxcaiWE24xCXXgh3qnvlTkyU7evRRnGeAhD4Wk=
-  '';
 
   # Used for backwards compatibility, please read the changelog before changing.
   # $ darwin-rebuild changelog
