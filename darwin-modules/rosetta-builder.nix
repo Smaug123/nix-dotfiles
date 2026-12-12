@@ -81,10 +81,12 @@
     # into the volume's (a no-op for paths it already has), and keep exactly those paths alive.
     nix copy --no-check-sigs --all --to 'local?root=/nix-volume'
     rm -rf /nix-volume/nix/var/nix/gcroots/image
-    mkdir -p /nix-volume/nix/var/nix/gcroots/image /nix-volume/nix/var/nix/gcroots/entrypoint /nix-volume/nix/var/nix/profiles
+    mkdir -p /nix-volume/nix/var/nix/gcroots/image /nix-volume/nix/var/nix/gcroots/entrypoint
     nix path-info --all | xargs ln -s -t /nix-volume/nix/var/nix/gcroots/image
-    # PATH finds Nix through this.
-    ln -sfn "$(readlink -f /nix/var/nix/profiles/default)" /nix-volume/nix/var/nix/profiles/default
+    # Use the image's profiles: PATH finds Nix through the default one, and NIX_PATH finds nixpkgs
+    # through root's channels.
+    rm -rf /nix-volume/nix/var/nix/profiles
+    cp -a /nix/var/nix/profiles /nix-volume/nix/var/nix/profiles
     ${utilLinux}/bin/mount --bind /nix-volume/nix /nix
 
     nix-store --realise ${openssh} --add-root /nix/var/nix/gcroots/entrypoint/openssh > /dev/null
