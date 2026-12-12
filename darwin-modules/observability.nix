@@ -51,7 +51,7 @@
         {"__address__" = "127.0.0.1:12345", "job" = "alloy"},
       ]
       forward_to      = [prometheus.remote_write.mimir.receiver]
-      scrape_interval = "15s"
+      scrape_interval = "60s"
     }
 
     // --- logs: tail periodic launchd jobs' logs, forward to Loki ----------
@@ -258,7 +258,7 @@ in {
   launchd.user.agents = {
     loki = agent {
       name = "loki";
-      dirs = ["${lokiDir}/chunks" "${lokiDir}/rules"];
+      dirs = ["${lokiDir}/chunks" "${lokiDir}/rules" "${lokiDir}/compactor"];
       exec = "${pkgs.grafana-loki}/bin/loki -config.file=${lokiConfig}";
     };
 
@@ -277,7 +277,7 @@ in {
     alloy = agent {
       name = "alloy";
       dirs = [alloyDir];
-      exec = "${pkgs.grafana-alloy}/bin/alloy run ${alloyConfig} --server.http.listen-addr=127.0.0.1:12345 --storage.path=${lib.escapeShellArg alloyDir}";
+      exec = "${pkgs.grafana-alloy}/bin/alloy run ${alloyConfig} --server.http.listen-addr=127.0.0.1:12345 --storage.path=${lib.escapeShellArg alloyDir} --disable-reporting";
     };
 
     grafana = agent {

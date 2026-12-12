@@ -13,6 +13,10 @@
   lokiWalDiskFullThreshold,
 }: let
   isAbsolute = path: builtins.substring 0 1 path == "/";
+  # How long Loki keeps logs and Mimir keeps metrics; both otherwise keep everything forever.
+  # (Tempo's compactor already deletes traces after 14 days by default.)
+  retentionDays = 30;
+  retentionPeriod = "${toString (retentionDays * 24)}h";
 in
   assert builtins.all isAbsolute [lokiDir tempoDir mimirDir];
   assert builtins.attrNames tempoOtlp == ["grpc" "http"];
@@ -46,6 +50,13 @@ in
         };
       };
       ingester.wal.disk_full_threshold = lokiWalDiskFullThreshold;
+      compactor = {
+        working_directory = "${lokiDir}/compactor";
+        retention_enabled = true;
+        # Required once retention is enabled.
+        delete_request_store = "filesystem";
+      };
+      limits_config.retention_period = retentionPeriod;
       schema_config.configs = [
         {
           from = "2024-01-01";
@@ -133,6 +144,7 @@ in
         filesystem.dir = "${mimirDir}/ruler";
       };
       compactor.data_dir = "${mimirDir}/compactor";
+      limits.compactor_blocks_retention_period = retentionPeriod;
       # The querier sends results back to the address the frontend advertises,
       # which defaults to a private-interface IP; gRPC listens on loopback only.
       frontend.address = "127.0.0.1";
