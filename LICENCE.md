@@ -19,3 +19,9 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+---
+
+This licence covers everything in this repository except where a file says otherwise. In
+particular, `home-manager/modules/mail/mutt-oauth2.py` and `home-manager/modules/mail/mutt-oauth2-test.py`
+are licensed under the GNU General Public License, version 2 or (at your option) any later version.

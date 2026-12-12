@@ -20,12 +20,18 @@
 #   Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA
 #   02110-1301, USA.
 
-# Subsequently adapted by Patrick Stevens, who hacked it up to read gmail
-# client app configuration from a file called gmail-client-app.txt that
-# lives next to the secret file.
-# He also made stdout carry nothing but the access token, because mbsync
-# runs this as a PassCmd and takes whatever it prints there as the password.
-# Everything else, including errors and interactive prompts, goes to stderr.
+# Changes from the original, by Patrick Stevens (distributed under the same
+# licence as the original):
+#
+# 2024-04-05: Read the Gmail client app's configuration from a file called
+#   gmail-client-app.txt that lives next to the token file.
+# 2026-12-12: Make stdout carry nothing but the access token, because mbsync
+#   runs this as a PassCmd and takes whatever it prints there as the
+#   password. Everything else, including errors and interactive prompts,
+#   goes to stderr.
+# 2026-12-12: Redact credentials from --debug output.
+# 2026-12-12: On authorisation errors, print a full working --authorize
+#   command.
 
 '''Mutt OAuth2 token management'''
 

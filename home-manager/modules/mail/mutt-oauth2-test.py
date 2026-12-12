@@ -1,3 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Patrick Stevens
+#
+# This program is free software; you can redistribute it and/or modify it under the terms of the
+# GNU General Public License as published by the Free Software Foundation; either version 2 of
+# the License, or (at your option) any later version. It is distributed WITHOUT ANY WARRANTY;
+# see the GNU General Public License for details.
+#
+# GPL rather than the repository's MIT licence because it runs mutt-oauth2.py (GPL-2.0-or-later)
+# inside its own Python process.
+
 """Runs mutt-oauth2.py --debug in-process with a canned token endpoint, and checks that no secret
 reaches stderr and that stdout is exactly the access token."""
 import contextlib, io, json, os, runpy, sys, urllib.request, urllib.error
