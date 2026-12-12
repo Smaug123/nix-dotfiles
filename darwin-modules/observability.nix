@@ -91,9 +91,17 @@
     // lines (from hosts/darwin.nix's runPeriodicJob) carry the time the job finished; use that.
     // A replayed old outcome then lands at its original time (or Loki rejects it as out of
     // order), outside the window the alert rules look at.
+    // Outcome lines also get their own stream (kind="job_outcome", which the alert rules select
+    // on). Loki rejects a line more than an hour older than the newest in its stream, and the
+    // job's other output is stamped when Alloy reads it, so after Alloy catches up, sharing a
+    // stream with that output would get recent outcomes rejected.
     loki.process "job_logs" {
       stage.match {
         selector = "{job=\"launchd\"} |= \"periodic_job=\""
+
+        stage.static_labels {
+          values = { kind = "job_outcome" }
+        }
 
         stage.logfmt {
           mapping = { "time" = "" }

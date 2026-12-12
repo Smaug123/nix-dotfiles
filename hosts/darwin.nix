@@ -62,8 +62,9 @@
         window = "${toString (pkgs.lib.max 900 (3 * interval))}s";
       in {
         alert = "PeriodicJobNotSucceeding";
-        # Matches the line that runPeriodicJob writes.
-        expr = ''absent_over_time({job="launchd"} |= "periodic_job=" | logfmt | periodic_job="${name}" | exit_status="0" [${window}])'';
+        # Matches the line that runPeriodicJob writes, which Alloy labels kind="job_outcome"
+        # (darwin-modules/observability.nix).
+        expr = ''absent_over_time({job="launchd", kind="job_outcome"} | logfmt | periodic_job="${name}" | exit_status="0" [${window}])'';
         labels.periodic_job = name;
         annotations.summary = "${name} has not succeeded in the last ${window}; see ${jobLogDir}/${name}.*.log";
       })
