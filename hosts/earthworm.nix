@@ -3,7 +3,6 @@
     ../hardware/earthworm.nix
   ];
 
-  hardware.asahi.peripheralFirmwareDirectory = ../firmware;
   hardware.asahi = {
     enable = true;
     setupAsahiSound = true;
