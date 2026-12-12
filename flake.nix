@@ -36,35 +36,27 @@
       allowUnfree = true;
     };
     systems = ["aarch64-darwin" "aarch64-linux" "x86_64-linux"];
+    # A NixOS system from its host-specific modules, plus what every NixOS host has.
+    nixosHost = hostModules:
+      nixpkgs.lib.nixosSystem {
+        modules =
+          hostModules
+          ++ [
+            ./nixos-modules/common.nix
+            ./nixos-modules/user-groups-exist.nix
+            home-manager.nixosModules.home-manager
+            (import ./shared-modules/claude-code.nix {username = "patrick";})
+            {
+              home-manager.useGlobalPkgs = true;
+              home-manager.useUserPackages = true;
+              home-manager.users.patrick.imports = [./home-manager/linux.nix ./home-manager/home.nix];
+            }
+          ];
+      };
   in {
     nixosConfigurations = {
-      capybara = nixpkgs.lib.nixosSystem {
-        modules = [
-          ./hosts/capybara.nix
-          ./nixos-modules/user-groups-exist.nix
-          home-manager.nixosModules.home-manager
-          (import ./shared-modules/claude-code.nix {username = "patrick";})
-          {
-            home-manager.useGlobalPkgs = true;
-            home-manager.useUserPackages = true;
-            home-manager.users.patrick.imports = [./home-manager/linux.nix ./home-manager/home.nix];
-          }
-        ];
-      };
-      earthworm = nixpkgs.lib.nixosSystem {
-        modules = [
-          ./hosts/earthworm.nix
-          ./nixos-modules/user-groups-exist.nix
-          apple-silicon.nixosModules.default
-          home-manager.nixosModules.home-manager
-          (import ./shared-modules/claude-code.nix {username = "patrick";})
-          {
-            home-manager.useGlobalPkgs = true;
-            home-manager.useUserPackages = true;
-            home-manager.users.patrick.imports = [./home-manager/linux.nix ./home-manager/home.nix];
-          }
-        ];
-      };
+      capybara = nixosHost [./hosts/capybara.nix];
+      earthworm = nixosHost [./hosts/earthworm.nix apple-silicon.nixosModules.default];
     };
     darwinConfigurations = {
       patrick = darwin.lib.darwinSystem {
