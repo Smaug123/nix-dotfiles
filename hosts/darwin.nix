@@ -20,19 +20,34 @@
   # Inside ~/Library/Logs (mode 700); launchd creates the directory if missing.
   # darwin-modules/observability.nix ships these logs to Loki.
   jobLogDir = "/Users/patrick/Library/Logs/periodic-jobs";
+
+  # Runs a periodic job's command, then appends its outcome to the job's stdout log in logfmt.
+  # Exits with the command's status, so `launchctl list` still shows it.
+  runPeriodicJob = pkgs.writeShellScript "run-periodic-job" ''
+    name=$1
+    shift
+    status=0
+    "$@" || status=$?
+    echo "periodic_job=$name exit_status=$status"
+    exit "$status"
+  '';
+
   periodicJob = name: {
     interval,
     command,
-  }: {
-    inherit command;
-    serviceConfig = {
-      KeepAlive = false;
-      RunAtLoad = true;
-      StartInterval = interval;
-      StandardOutPath = "${jobLogDir}/${name}.out.log";
-      StandardErrorPath = "${jobLogDir}/${name}.err.log";
+  }:
+    assert builtins.match "[a-z0-9-]+" name != null; {
+      # launchd runs this with `/bin/sh -c`, which splits `command` into the wrapper's arguments
+      # exactly as it would have split `command` on its own.
+      command = "${runPeriodicJob} ${name} ${command}";
+      serviceConfig = {
+        KeepAlive = false;
+        RunAtLoad = true;
+        StartInterval = interval;
+        StandardOutPath = "${jobLogDir}/${name}.out.log";
+        StandardErrorPath = "${jobLogDir}/${name}.err.log";
+      };
     };
-  };
 
   periodicJobs = {
     mbsync-btinternet = {
