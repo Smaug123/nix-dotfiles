@@ -264,14 +264,21 @@ local function debug_project(project, build_first)
 		local context = BuildUtils.create_window()
 		context.errs = 0
 		context.warn = 0
-		BuildUtils.run("dotnet", { "build", project.path }, "dotnet build " .. project.name, context, on_line, function(ctx, code, _)
-			on_complete(ctx, code, nil)
-			if code == 0 then
-				-- Refresh the DLL path after build
-				project.dll = get_project_output_path(project.path, "Debug")
-				vim.schedule(start_debug)
+		BuildUtils.run(
+			"dotnet",
+			{ "build", project.path },
+			"dotnet build " .. project.name,
+			context,
+			on_line,
+			function(ctx, code, _)
+				on_complete(ctx, code, nil)
+				if code == 0 then
+					-- Refresh the DLL path after build
+					project.dll = get_project_output_path(project.path, "Debug")
+					vim.schedule(start_debug)
+				end
 			end
-		end)
+		)
 	else
 		start_debug()
 	end

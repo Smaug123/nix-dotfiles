@@ -168,8 +168,8 @@
           checkPhase = ''
             find . -type f -name '*.sh' | xargs shfmt -d -s -i 2 -ci
             alejandra -c .
-            find . -type f -name '*.sh' -exec shellcheck -x {} \;
-            find . -type f -name '*.lua' -exec stylua --check {} \;
+            find . -type f -name '*.sh' -exec shellcheck -x {} +
+            find . -type f -name '*.lua' -exec stylua --check {} +
           '';
           installPhase = "mkdir $out";
           dontBuild = true;
