@@ -28,10 +28,9 @@
       grpc_listen_address = "127.0.0.1";
       grpc_listen_port = 9096;
     };
-    frontend = {
-      address = "127.0.0.1";
-      port = 9096;
-    };
+    # Otherwise the querier sends results back to the frontend on an auto-detected LAN
+    # address, but gRPC only listens on 127.0.0.1, so every query hangs.
+    frontend.address = "127.0.0.1";
     common = {
       path_prefix = lokiDir;
       replication_factor = 1;
@@ -41,8 +40,6 @@
       ring = {
         kvstore.store = "inmemory";
         instance_addr = "127.0.0.1";
-        instance_port = 9096;
-        instance_id = "localhost";
       };
       storage.filesystem = {
         chunks_directory = "${lokiDir}/chunks";
@@ -51,7 +48,6 @@
     };
     # The APFS Data volume is large enough that 90% full can still leave tens of GiB free.
     ingester.wal.disk_full_threshold = 0.99;
-    limits_config.volume_enabled = true;
     schema_config.configs = [
       {
         from = "2024-01-01";
@@ -83,13 +79,12 @@
       local.path = "${tempoDir}/traces";
       wal.path = "${tempoDir}/wal";
     };
-    # Tempo 3 defaults each of these to /var/tempo, which a user agent cannot
-    # create; the live-store fails to start without them, taking ingest with it.
+    # Tempo 3 defaults these to /var/tempo, which a user agent cannot create;
+    # the live-store fails to start without them, taking ingest with it.
     live_store = {
       shutdown_marker_dir = "${tempoDir}/live-store/shutdown";
       wal.path = "${tempoDir}/live-store/wal";
     };
-    block_builder.wal.path = "${tempoDir}/block-builder/wal";
     backend_scheduler.local_work_path = "${tempoDir}/backend-scheduler";
     # Powers the Explore Traces app's rate()/breakdown queries (TraceQL metrics),
     # which otherwise fail with "error finding generators: empty ring" — the
@@ -300,10 +295,6 @@
         access: proxy
         url: http://127.0.0.1:3100
         isDefault: true
-        jsonData:
-          httpHeaderName1: X-Scope-OrgID
-        secureJsonData:
-          httpHeaderValue1: fake
       - name: Mimir
         type: prometheus
         access: proxy
