@@ -6,6 +6,9 @@
   hardware.bluetooth.enable = true;
 
   boot.loader.systemd-boot.enable = true;
+  # Keep the ESP from filling up; older generations remain reachable via
+  # `nixos-rebuild switch --rollback` until GC removes them (see nix.gc below).
+  boot.loader.systemd-boot.configurationLimit = 10;
 
   networking.networkmanager.enable = true;
 
@@ -26,6 +29,8 @@
   nix.settings.experimental-features = ["nix-command" "flakes" "ca-derivations"];
 
   nix.gc.automatic = true;
+  # Without this, every old system/profile generation stays a GC root forever.
+  nix.gc.options = "--delete-older-than 30d";
   nix.extraOptions = ''
     auto-optimise-store = true
     max-jobs = auto
