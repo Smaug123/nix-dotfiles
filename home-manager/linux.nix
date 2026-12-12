@@ -1,7 +1,18 @@
-{pkgs, ...}: {
-  home.packages = [pkgs.firefox pkgs.wl-clipboard];
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}: {
+  # Deliberately no default: each host must say what hardware it has.
+  options.machine.laptop = lib.mkOption {
+    type = lib.types.bool;
+    description = "Whether this machine has a battery and a built-in backlit display, so waybar should show them.";
+  };
 
-  wayland.windowManager.sway = {
+  config.home.packages = [pkgs.firefox pkgs.wl-clipboard];
+
+  config.wayland.windowManager.sway = {
     enable = true;
     config = {
       focus = {followMouse = false;};
@@ -16,7 +27,7 @@
     extraConfig = builtins.replaceStrings ["@@WL-COPY@@" "@@GRIM@@" "@@SLURP@@" "@@WPCTL@@"] ["${pkgs.wl-clipboard}/bin/wl-copy" "${pkgs.grim}/bin/grim" "${pkgs.slurp}/bin/slurp" "${pkgs.wireplumber}/bin/wpctl"] (builtins.readFile ./sway.conf);
   };
 
-  programs.waybar = {
+  config.programs.waybar = {
     enable = true;
     settings = {
       "bar-0" = {
@@ -26,7 +37,13 @@
         spacing = 8;
         modules-left = ["sway/workspaces" "sway/mode" "sway/scratchpad" "custom/media"];
         modules-center = ["sway/window"];
-        modules-right = ["idle_inhibitor" "pulseaudio" "network" "cpu" "memory" "temperature" "backlight" "keyboard-state" "sway/language" "battery" "battery#bat2" "clock" "tray" "custom/power"];
+        modules-right = lib.concatLists [
+          ["idle_inhibitor" "pulseaudio" "network" "cpu" "memory" "temperature"]
+          (lib.optional config.machine.laptop "backlight")
+          ["keyboard-state" "sway/language"]
+          (lib.optional config.machine.laptop "battery")
+          ["clock" "tray" "custom/power"]
+        ];
 
         "keyboard-state" = {
           "numlock" = true;
@@ -91,9 +108,6 @@
           "format-alt" = "{time} {icon}";
           "format-icons" = ["" "" "" "" ""];
         };
-        "battery#bat2" = {
-          "bat" = "BAT2";
-        };
         "network" = {
           "format-wifi" = "{essid} ({signalStrength}%) ";
           "format-ethernet" = "{bandwidthDownBytes}/{bandwidthUpBytes} ";
@@ -156,7 +170,7 @@
     '';
   };
 
-  services.gpg-agent = {
+  config.services.gpg-agent = {
     enable = pkgs.stdenv.hostPlatform.isLinux;
     # pinentry-qt pops up a GUI dialog under Wayland, and falls back to curses on a bare TTY.
     pinentry.package = pkgs.pinentry-qt;
@@ -166,7 +180,7 @@
     maxCacheTtl = 34560000;
   };
 
-  services.swayidle = {
+  config.services.swayidle = {
     enable = true;
     timeouts = [
       {
