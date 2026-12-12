@@ -134,6 +134,24 @@ in {
         local.path = "/var/lib/tempo/traces";
         wal.path = "/var/lib/tempo/wal";
       };
+      # Powers the Explore Traces app's rate()/breakdown queries (TraceQL metrics),
+      # which otherwise fail with "error finding generators: empty ring" — the
+      # metrics-generator is a separate opt-in component, not enabled by
+      # configuring the trace-ingestion path alone. Runs in-process (single
+      # `target=all` binary), so it joins the same in-memory ring automatically.
+      metrics_generator = {
+        registry.external_labels.source = "tempo";
+        storage = {
+          path = "/var/lib/tempo/generator/wal";
+          remote_write = [
+            {
+              url = "http://127.0.0.1:9009/api/v1/push";
+              send_exemplars = true;
+            }
+          ];
+        };
+      };
+      overrides.defaults.metrics_generator.processors = ["service-graphs" "span-metrics"];
       usage_report.reporting_enabled = false;
     };
   };
@@ -165,6 +183,10 @@ in {
         filesystem.dir = "/var/lib/mimir/ruler";
       };
       compactor.data_dir = "/var/lib/mimir/compactor";
+      # Both default to paths relative to the working directory, which systemd sets to
+      # /var/lib/mimir; spelt out, they no longer depend on that.
+      activity_tracker.filepath = "/var/lib/mimir/metrics-activity.log";
+      ruler.rule_path = "/var/lib/mimir/data-ruler";
       ingester.ring = {
         replication_factor = 1;
         instance_addr = "127.0.0.1";
