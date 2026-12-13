@@ -14,6 +14,7 @@ in {
   };
 
   home.packages = [
+    (pkgs.callPackage ./modules/mail/dmarc {})
     whisperPkgs.default
     whisperPkgs.normalize
     # "Damaged and can't be opened"

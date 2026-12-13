@@ -106,6 +106,20 @@
             ${./home-manager/modules/mail/mutt-oauth2.py} work
           mkdir $out
         '';
+      # Exercise both the packaged Mac command and the archive logic with synthetic Maildirs.
+      dmarc-collection = system: let
+        pkgs = import nixpkgs {inherit config system;};
+      in
+        pkgs.runCommand "dmarc-collection-test" {
+          nativeBuildInputs = [
+            (pkgs.callPackage ./home-manager/modules/mail/dmarc {})
+            (pkgs.python3.withPackages (ps: [ps.hypothesis ps.pytest]))
+          ];
+        } ''
+          export HOME="$TMPDIR"
+          python3 -I -B -m pytest -q -p no:cacheprovider ${./home-manager/modules/mail/dmarc}
+          mkdir "$out"
+        '';
       # Property tests for the script that mounts the Nix-managed Rider settings layer.
       rider-inject-layer = system: let
         pkgs = import nixpkgs {inherit config system;};
@@ -178,6 +192,7 @@
           value = {
             fmt-check = fmt-check system;
             mutt-oauth2 = mutt-oauth2 system;
+            dmarc-collection = dmarc-collection system;
             rider-inject-layer = rider-inject-layer system;
             user-groups-exist = user-groups-exist system;
           };
