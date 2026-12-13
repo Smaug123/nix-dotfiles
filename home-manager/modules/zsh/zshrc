@@ -61,10 +61,6 @@ export WORDCHARS=''
 
 setopt EXTENDED_HISTORY
 
-export OPENAI_API_KEY=$(<~/.secrets/openai.txt)
-export ANTHROPIC_API_KEY=$(<~/.secrets/anthropic.txt)
-export CLAUDE_CODE_OAUTH_TOKEN=$(<~/.secrets/anthropic-oauth.txt)
-
 autoload edit-command-line
 zle -N edit-command-line
 bindkey -e
