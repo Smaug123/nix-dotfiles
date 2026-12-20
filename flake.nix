@@ -36,22 +36,23 @@
       allowUnfree = true;
     };
     systems = ["aarch64-darwin" "aarch64-linux" "x86_64-linux"];
-    # A NixOS system from its host-specific modules, plus what every NixOS host has.
+    # Share the complete module list with VM tests, so they exercise the deployed configuration.
+    nixosHostModules = hostModules:
+      hostModules
+      ++ [
+        ./nixos-modules/common.nix
+        ./nixos-modules/user-groups-exist.nix
+        home-manager.nixosModules.home-manager
+        (import ./shared-modules/claude-code.nix {username = "patrick";})
+        {
+          home-manager.useGlobalPkgs = true;
+          home-manager.useUserPackages = true;
+          home-manager.users.patrick.imports = [./home-manager/linux.nix ./home-manager/home.nix];
+        }
+      ];
     nixosHost = hostModules:
       nixpkgs.lib.nixosSystem {
-        modules =
-          hostModules
-          ++ [
-            ./nixos-modules/common.nix
-            ./nixos-modules/user-groups-exist.nix
-            home-manager.nixosModules.home-manager
-            (import ./shared-modules/claude-code.nix {username = "patrick";})
-            {
-              home-manager.useGlobalPkgs = true;
-              home-manager.useUserPackages = true;
-              home-manager.users.patrick.imports = [./home-manager/linux.nix ./home-manager/home.nix];
-            }
-          ];
+        modules = nixosHostModules hostModules;
       };
   in {
     nixosConfigurations = {
@@ -176,12 +177,19 @@
     in
       builtins.listToAttrs (builtins.map (system: {
           name = system;
-          value = {
-            fmt-check = fmt-check system;
-            mutt-oauth2 = mutt-oauth2 system;
-            rider-inject-layer = rider-inject-layer system;
-            user-groups-exist = user-groups-exist system;
-          };
+          value =
+            {
+              fmt-check = fmt-check system;
+              mutt-oauth2 = mutt-oauth2 system;
+              rider-inject-layer = rider-inject-layer system;
+              user-groups-exist = user-groups-exist system;
+            }
+            // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
+              capybara-vm = import ./tests/capybara-vm.nix {
+                pkgs = import nixpkgs {inherit config system;};
+                modules = nixosHostModules [./hosts/capybara.nix];
+              };
+            };
         })
         systems);
     devShells = let

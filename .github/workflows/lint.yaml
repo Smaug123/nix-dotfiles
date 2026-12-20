@@ -1,4 +1,4 @@
-name: Lint
+name: CI
 
 on:
   push:
@@ -9,14 +9,21 @@ on:
 jobs:
   flake-check:
     runs-on: "ubuntu-latest"
+    timeout-minutes: 90
     steps:
       - name: "Checkout"
         uses: "actions/checkout@v7"
+      # The VM includes capybara's desktop and development tools. Make room for their Nix
+      # closure by removing SDKs preinstalled on this disposable runner; Nix supplies its own.
+      - name: "Make room for the VM's packages"
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache
       - name: "Install Nix"
         uses: "cachix/install-nix-action@v32"
-        with: { "extra_nix_config": "access-tokens = github.com=${{ secrets.GITHUB_TOKEN }}" }
-      - name: "Check flake"
-        run: "nix flake check --all-systems"
+        with:
+          extra_nix_config: "access-tokens = github.com=${{ secrets.GITHUB_TOKEN }}"
+          enable_kvm: true
+      - name: "Check flake, including the capybara VM"
+        run: "nix flake check --all-systems --print-build-logs --no-update-lock-file"
       # Upstream Nix's `flake check` doesn't know about `darwinConfigurations` and skips it
       # without evaluating anything; and for `nixosConfigurations` it only forces `toplevel`
       # to WHNF, which misses errors (e.g. refused insecure packages) that only appear when
