@@ -157,12 +157,13 @@
           ];
         };
         failed = map (a: a.message) (lib.filter (a: !a.assertion) eval.config.assertions);
-        expected = lib.concatMap (c:
-          map (group: {
-            inherit (c) user;
-            inherit group;
-          }) (lib.filter (g: !lib.elem g declared) c.extraGroups))
-        cases;
+        expected =
+          lib.concatMap (c:
+            map (group: {
+              inherit (c) user;
+              inherit group;
+            }) (lib.filter (g: !lib.elem g declared) c.extraGroups))
+          cases;
         mentions = e: m: lib.hasInfix "users.users.${e.user}.extraGroups " m && lib.hasInfix "‘${e.group}’" m;
         unmatched = lib.filter (e: lib.length (lib.filter (mentions e) failed) != 1) expected;
       in

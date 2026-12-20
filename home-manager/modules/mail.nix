@@ -36,13 +36,13 @@
     # Converts base-256 numbers to ascii
     lib.concatMapStrings (
       n:
-      # Can't represent the null byte in Nix..
-      let
-        result = lib.substring (n - 1) 1 ascii;
-      in
-        if result == " "
-        then ""
-        else result
+        # Can't represent the null byte in Nix..
+        let
+          result = lib.substring (n - 1) 1 ascii;
+        in
+          if result == " "
+          then ""
+          else result
     )
     numbers256;
 in {
