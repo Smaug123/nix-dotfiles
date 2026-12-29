@@ -138,7 +138,7 @@ end
 
 function FormatJson()
 	local lines = vim.api.nvim_buf_get_lines(0, 0, -1, true)
-	local result = vim.system({ "_PYTHON_", "-I", "-m", "json.tool" }, {
+	local result = vim.system({ "_PYTHON_", "-I", "-X", "utf8", "-m", "json.tool" }, {
 		stdin = table.concat(lines, "\n"),
 		text = true,
 		env = { NO_COLOR = "1" },
@@ -152,22 +152,25 @@ function FormatJson()
 	if vim.deep_equal(lines, formatted) then
 		return
 	end
-	-- Collapse the tail onto the new last line so jumps and global marks
-	-- beyond it stay valid. Replacing that line also clears its local marks.
+	local view = vim.fn.winsaveview()
+	local previous = vim.fn.getpos("''")
+	-- When shrinking, join the excess lines onto the new final line first.
+	-- This moves marks and jumps back inside the buffer without clearing the
+	-- last insert position, which cannot be restored with setpos().
 	if #formatted < #lines then
-		local marks = vim.fn.getmarklist(vim.api.nvim_get_current_buf())
-		vim.api.nvim_buf_set_lines(0, #formatted - 1, -1, true, { formatted[#formatted] })
-		for _, mark in ipairs(marks) do
-			if mark.mark:match("^'[a-z]$") and mark.pos[2] == #formatted then
-				vim.fn.setpos(mark.mark, mark.pos)
-			end
-		end
+		vim.cmd.join({ range = { #formatted, #lines }, bang = true, mods = { keepjumps = true, silent = true } })
 	end
 	-- Keep the remaining marks and jumps without sending the language server
 	-- one notification per line.
 	vim._with({ lockmarks = true }, function()
 		vim.api.nvim_buf_set_lines(0, 0, -1, true, formatted)
 	end)
+	vim.fn.winrestview(view)
+	if previous[2] > 0 and previous[2] <= #formatted then
+		vim.fn.setpos("''", previous)
+	end
+	vim.api.nvim_buf_set_mark(0, "[", 1, 0, {})
+	vim.api.nvim_buf_set_mark(0, "]", #formatted, 0, {})
 end
 
 function ChangeToCurrentDirectory()

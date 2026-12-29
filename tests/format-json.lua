@@ -27,6 +27,8 @@ end
 
 -- Formatting must work outside a project shell, even with no Python on PATH.
 vim.env.PATH = ""
+vim.env.LC_ALL = "en_US.ISO8859-1"
+vim.env.PYTHONUTF8 = "1"
 for _, value in ipairs({ false, 0, vim.NIL, "café\nβ", { 1, true, vim.NIL }, { name = "value" } }) do
 	vim.api.nvim_buf_set_lines(0, 0, -1, true, { vim.json.encode(value) })
 	FormatJson()
@@ -54,14 +56,17 @@ for _, tail in ipairs({ { "2", "]" }, { "2]" }, { "2", "", "]" } }) do
 	vim.api.nvim_win_set_cursor(0, { 2, 4 })
 	vim.cmd("normal! gg")
 	local jumps = vim.fn.getjumplist()
+	local previous = vim.fn.getpos("''")
 	changes = 0
 	FormatJson()
-	assert(changes <= 2, "expected bounded change notifications, got " .. changes)
+	-- A range join emits two notifications when the output is shorter.
+	assert(changes <= (#tail > 2 and 3 or 1), "expected bounded change notifications, got " .. changes)
 	assert(vim.deep_equal(contents(), { "[", "    1,", "    2", "]" }))
 	for _, mark in ipairs(marks) do
 		assert(vim.deep_equal(vim.api.nvim_buf_get_mark(0, mark), { 2, 4 }), "moved mark " .. mark)
 	end
 	assert(vim.deep_equal(jumps, vim.fn.getjumplist()), "moved jump history")
+	assert(vim.deep_equal(previous, vim.fn.getpos("''")), "lost previous context")
 end
 
 -- Positions on removed lines need normal editor adjustment, not lockmarks.
@@ -72,11 +77,18 @@ vim.cmd("normal! GmAgg")
 FormatJson()
 local last = vim.api.nvim_buf_line_count(0)
 assert(last == 3)
+assert(vim.fn.line("'[") == 1 and vim.fn.line("']") == last, "incorrect change marks")
 assert(vim.api.nvim_buf_get_mark(0, "b")[1] == last, "lost mark on new last line")
 assert(vim.api.nvim_buf_get_mark(0, "A")[1] <= last, "mark beyond end of buffer")
 for _, jump in ipairs(vim.fn.getjumplist()[1]) do
 	assert(jump.lnum <= last, "jump beyond end of buffer")
 end
+
+vim.api.nvim_buf_set_lines(0, 0, -1, true, { "[", "1", "]", "" })
+vim.cmd("normal! 3Gi \027gg")
+local insert = vim.fn.getpos("'^")
+FormatJson()
+assert(vim.deep_equal(insert, vim.fn.getpos("'^")), "lost last insert position")
 
 vim.env.NO_COLOR = nil
 vim.env.FORCE_COLOR = "1"
