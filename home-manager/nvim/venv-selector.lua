@@ -29,39 +29,37 @@ function SelectVenv()
 	end
 end
 
-local function find_requirements_txt(start_path)
-	local path = vim.fn.fnamemodify(start_path, ":p")
-	while path and #path > 1 do
-		local req_path = path .. "requirements.txt"
-		if vim.fn.filereadable(req_path) ~= 0 then
-			return req_path
-		end
-		path = vim.fn.fnamemodify(path, ":h")
-	end
-	return nil
-end
-
--- TODO: make this one work
 local function load_venv(venv_dir)
-	require("venv-selector.venv").load()
-	require("venv-selector.venv").set_venv_and_system_paths(venv_dir)
-	require("venv-selector.venv").cache_venv(venv_dir)
+	local venv = require("venv-selector.venv")
+	local entry = { value = venv_dir }
+	venv.set_venv_and_system_paths(entry)
+	if venv_selector.get_active_venv() == venv_dir then
+		venv.cache_venv(entry)
+	end
 end
 
 function CreateVenv()
-	local requirements_path = find_requirements_txt(vim.fn.getcwd())
-	local venv_dir
-	if not requirements_path then
-		print("requirements.txt not found; creating fresh venv in current working directory.")
-		venv_dir = vim.fn.getcwd() .. "/.venv"
-	else
-		venv_dir = vim.fn.fnamemodify(requirements_path, ":h") .. "/.venv"
-	end
+	local cwd = vim.fn.getcwd()
+	local requirements_path =
+		vim.fs.find("requirements.txt", { path = cwd, upward = true, type = "file", follow = true })[1]
+	local venv_dir = vim.fs.joinpath(requirements_path and vim.fs.dirname(requirements_path) or cwd, ".venv")
 
 	print("Creating virtual environment in " .. venv_dir)
 
-	-- Create virtual environment
-	vim.fn.system("python -m venv " .. vim.fn.shellescape(venv_dir))
+	-- Use the project's interpreter from PATH.
+	local ok, process = pcall(vim.system, { "python", "-m", "venv", venv_dir }, { text = true })
+	if not ok then
+		vim.notify("Could not start Python: " .. tostring(process), vim.log.levels.ERROR)
+		return
+	end
+	local result = process:wait()
+	if result.code ~= 0 or result.signal ~= 0 then
+		vim.notify(
+			"Could not create " .. venv_dir .. ": " .. vim.trim(result.stderr .. result.stdout),
+			vim.log.levels.ERROR
+		)
+		return
+	end
 
 	-- Install requirements
 	if requirements_path then
@@ -70,10 +68,18 @@ function CreateVenv()
 		BuildUtils.run(
 			venv_dir .. "/bin/python",
 			{ "-m", "pip", "install", "-r", requirements_path },
-			"venv creation",
+			"pip install",
 			context,
 			function(_, _, _) end,
-			function(_, _, _)
+			function(_, code, signal)
+				if code ~= 0 or signal ~= 0 then
+					return
+				end
+				-- The selector uses the current working directory as the cache key.
+				if vim.fn.getcwd() ~= cwd then
+					vim.notify("Directory changed. Skipping activation of " .. venv_dir, vim.log.levels.WARN)
+					return
+				end
 				load_venv(venv_dir)
 			end
 		)
