@@ -197,6 +197,9 @@
                   mkdir "$out"
                 '';
               rider-inject-layer = rider-inject-layer system;
+              roslyn = import ./tests/roslyn.nix {
+                pkgs = import nixpkgs {inherit config system;};
+              };
               user-groups-exist = user-groups-exist system;
               venv-discovery = let
                 pkgs = import nixpkgs {inherit config system;};
