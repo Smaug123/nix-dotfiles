@@ -56,12 +56,26 @@ for _, tail in ipairs({ { "2", "]" }, { "2]" }, { "2", "", "]" } }) do
 	local jumps = vim.fn.getjumplist()
 	changes = 0
 	FormatJson()
-	assert(changes == 1, "expected one change notification, got " .. changes)
+	assert(changes <= 2, "expected bounded change notifications, got " .. changes)
 	assert(vim.deep_equal(contents(), { "[", "    1,", "    2", "]" }))
 	for _, mark in ipairs(marks) do
 		assert(vim.deep_equal(vim.api.nvim_buf_get_mark(0, mark), { 2, 4 }), "moved mark " .. mark)
 	end
 	assert(vim.deep_equal(jumps, vim.fn.getjumplist()), "moved jump history")
+end
+
+-- Positions on removed lines need normal editor adjustment, not lockmarks.
+vim.api.nvim_buf_set_lines(0, 0, -1, true, { "[", "1", "", "]" })
+vim.cmd("clearjumps")
+vim.api.nvim_buf_set_mark(0, "b", 3, 0, {})
+vim.cmd("normal! GmAgg")
+FormatJson()
+local last = vim.api.nvim_buf_line_count(0)
+assert(last == 3)
+assert(vim.api.nvim_buf_get_mark(0, "b")[1] == last, "lost mark on new last line")
+assert(vim.api.nvim_buf_get_mark(0, "A")[1] <= last, "mark beyond end of buffer")
+for _, jump in ipairs(vim.fn.getjumplist()[1]) do
+	assert(jump.lnum <= last, "jump beyond end of buffer")
 end
 
 vim.env.NO_COLOR = nil

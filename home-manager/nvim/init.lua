@@ -152,8 +152,19 @@ function FormatJson()
 	if vim.deep_equal(lines, formatted) then
 		return
 	end
-	-- As in Neovim's built-in commenting operator, preserve marks and jump
-	-- positions while sending the language server a single buffer change.
+	-- Collapse the tail onto the new last line so jumps and global marks
+	-- beyond it stay valid. Replacing that line also clears its local marks.
+	if #formatted < #lines then
+		local marks = vim.fn.getmarklist(vim.api.nvim_get_current_buf())
+		vim.api.nvim_buf_set_lines(0, #formatted - 1, -1, true, { formatted[#formatted] })
+		for _, mark in ipairs(marks) do
+			if mark.mark:match("^'[a-z]$") and mark.pos[2] == #formatted then
+				vim.fn.setpos(mark.mark, mark.pos)
+			end
+		end
+	end
+	-- Keep the remaining marks and jumps without sending the language server
+	-- one notification per line.
 	vim._with({ lockmarks = true }, function()
 		vim.api.nvim_buf_set_lines(0, 0, -1, true, formatted)
 	end)
