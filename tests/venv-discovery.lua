@@ -38,7 +38,7 @@ vim.env.PROJECT = "expanded"
 local nested = project("with spaces/$PROJECT/src/tests")
 local nearest = vim.fs.dirname(vim.fs.dirname(nested))
 local function pyright(dir)
-	return { root_dir = dir, settings = {}, notify = function() end }
+	return { root_dir = dir, attached_buffers = {}, settings = {}, notify = function() end }
 end
 local unrelated = pyright(root .. "/other")
 local target = pyright(nearest)
@@ -54,18 +54,22 @@ vim.fn.writefile({}, nearest .. "/requirements.txt")
 CreateVenv()
 assert(install and install.exe == nearest .. "/.venv/bin/python", "missed nearest requirements.txt")
 assert(install.cwd == nearest and vim.fn.getcwd() == nested, "only pip should run in the project root")
-assert(vim.deep_equal(install.args, { "-m", "pip", "install", "-r", nearest .. "/requirements.txt" }))
+assert(vim.deep_equal(install.args, { "-I", "-m", "pip", "install", "-r", nearest .. "/requirements.txt" }))
 check_activation(nil)
 install.complete(nil, 0, 0)
 check_activation(nearest .. "/.venv")
 assert(not unrelated.settings.python)
 assert(target.settings.python.pythonPath == install.exe)
-vim.lsp.get_clients = get_clients
 
 local empty = project("no requirements")
+target = pyright(nil)
+target.attached_buffers[vim.api.nvim_get_current_buf()] = true
 CreateVenv()
 assert(not install)
 check_activation(empty .. "/.venv")
+assert(not unrelated.settings.python)
+assert(target.settings.python.pythonPath == empty .. "/.venv/bin/python")
+vim.lsp.get_clients = get_clients
 
 local broken = project("cannot create")
 vim.fn.writefile({}, broken .. "/requirements.txt")
@@ -100,6 +104,13 @@ local entry = { value = empty .. "/.venv" }
 local venv = require("venv-selector.venv")
 venv.set_venv_and_system_paths(entry)
 venv.cache_venv(entry)
+install.complete(nil, 0, 0)
+check_activation(entry.value)
+
+-- Explicitly choosing the already active environment is also a selection.
+install = nil
+CreateVenv()
+selector.retrieve_from_cache()
 install.complete(nil, 0, 0)
 check_activation(entry.value)
 
