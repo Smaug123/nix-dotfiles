@@ -39,10 +39,18 @@ end
 assert(vim.deep_equal(contents(), { "{", '    "name": "value"', "}" }))
 
 -- Keep marks on surviving lines when the buffer shrinks, grows or stays the same size.
+local changes = 0
+vim.api.nvim_buf_attach(0, false, {
+	on_lines = function()
+		changes = changes + 1
+	end,
+})
 for _, tail in ipairs({ { "2", "]" }, { "2]" }, { "2", "", "]" } }) do
 	vim.api.nvim_buf_set_lines(0, 0, -1, true, vim.list_extend({ "[", "    1," }, tail))
 	vim.api.nvim_buf_set_mark(0, "a", 2, 4, {})
+	changes = 0
 	FormatJson()
+	assert(changes == 1, "expected one change notification, got " .. changes)
 	assert(vim.deep_equal(contents(), { "[", "    1,", "    2", "]" }))
 	assert(vim.deep_equal(vim.api.nvim_buf_get_mark(0, "a"), { 2, 4 }))
 end

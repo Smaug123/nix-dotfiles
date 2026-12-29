@@ -152,10 +152,14 @@ function FormatJson()
 	if vim.deep_equal(lines, formatted) then
 		return
 	end
-	-- Replace lines in place so that marks on surviving lines stay put.
-	assert(vim.fn.setline(1, formatted) == 0, "Could not write formatted JSON")
-	if #formatted < #lines then
-		vim.api.nvim_buf_set_lines(0, #formatted, -1, true, {})
+	-- Send a single change to the language server, keeping named local marks
+	-- on surviving lines as the old whole-buffer filter did.
+	local marks = vim.fn.getmarklist(vim.api.nvim_get_current_buf())
+	vim.api.nvim_buf_set_lines(0, 0, -1, true, formatted)
+	for _, mark in ipairs(marks) do
+		if mark.mark:match("^'[a-z]$") and mark.pos[2] <= #formatted then
+			vim.fn.setpos(mark.mark, mark.pos)
+		end
 	end
 end
 
