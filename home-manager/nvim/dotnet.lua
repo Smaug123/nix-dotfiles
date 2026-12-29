@@ -498,7 +498,7 @@ local function debug_test(project_path, filter, display_name, build_first)
 	local proj_dir = vim.fn.fnamemodify(project_path, ":h")
 
 	local function start_debug()
-		local args = { "test", "--no-build", project_path }
+		local args = { "dotnet", "test", "--no-build", project_path }
 		if filter then
 			table.insert(args, "--filter")
 			table.insert(args, filter)
@@ -507,41 +507,24 @@ local function debug_test(project_path, filter, display_name, build_first)
 		print("Starting test with debugger: " .. display_name)
 		print("Waiting for testhost to start...")
 
-		-- Launch dotnet test with VSTEST_HOST_DEBUG=1 in background
-		-- It will print "Process Id: XXXX" and wait for debugger
-		local stdout = vim.uv.new_pipe(false)
-		local stderr = vim.uv.new_pipe(false)
-		local output = ""
 		local attached = false
+		local function read_output()
+			local tail = ""
+			return function(err, data)
+				assert(not err, err)
+				if attached or not data then
+					return
+				end
 
-		local handle
-		handle = vim.uv.spawn("dotnet", {
-			args = args,
-			cwd = proj_dir,
-			stdio = { nil, stdout, stderr },
-			env = vim.tbl_extend("force", vim.fn.environ(), { VSTEST_HOST_DEBUG = "1" }),
-		}, function(code, _)
-			stdout:close()
-			stderr:close()
-			if handle then
-				handle:close()
-			end
-			if code ~= 0 and not attached then
-				vim.schedule(function()
-					print("dotnet test exited with code " .. code)
-				end)
-			end
-		end)
+				-- "Process Id: 12345, Name: testhost" can span reads, even mid-PID.
+				-- Keep enough of each stream to recognise a split announcement.
+				local output = tail .. data
+				local pid = output:match("Process Id:%s*(%d+)[,%s]")
+				if not pid then
+					tail = output:sub(-64)
+					return
+				end
 
-		local function process_output(data)
-			if not data then
-				return
-			end
-			output = output .. data
-
-			-- Look for "Process Id: XXXX, Name: testhost"
-			local pid = output:match("Process Id:%s*(%d+)")
-			if pid and not attached then
 				attached = true
 				vim.schedule(function()
 					print("Attaching to testhost (PID: " .. pid .. ")")
@@ -555,13 +538,17 @@ local function debug_test(project_path, filter, display_name, build_first)
 			end
 		end
 
-		vim.uv.read_start(stdout, function(err, data)
-			assert(not err, err)
-			process_output(data)
-		end)
-		vim.uv.read_start(stderr, function(err, data)
-			assert(not err, err)
-			process_output(data)
+		vim.system(args, {
+			cwd = proj_dir,
+			env = { VSTEST_HOST_DEBUG = "1" },
+			stdout = read_output(),
+			stderr = read_output(),
+		}, function(result)
+			if result.code ~= 0 and not attached then
+				vim.schedule(function()
+					print("dotnet test exited with code " .. result.code)
+				end)
+			end
 		end)
 	end
 
