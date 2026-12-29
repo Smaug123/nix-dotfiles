@@ -20,6 +20,7 @@
   # Inside ~/Library/Logs (mode 700); launchd creates the directory if missing.
   # darwin-modules/observability.nix ships these logs to Loki.
   jobLogDir = "/Users/patrick/Library/Logs/periodic-jobs";
+  jobMetricsDir = "Library/Application Support/periodic-jobs";
 
   # Runs a periodic job's command, then appends its outcome to the job's stdout log in logfmt.
   # Exits with the command's status, so `launchctl list` still shows it.
@@ -30,7 +31,21 @@
     shift
     status=0
     "$@" || status=$?
-    echo "periodic_job=$name exit_status=$status time=$(${pkgs.coreutils}/bin/date -u +%Y-%m-%dT%H:%M:%SZ)"
+    read -r epoch finished < <(${pkgs.coreutils}/bin/date -u '+%s %Y-%m-%dT%H:%M:%SZ')
+    # The textfile collector only sees complete *.prom files. Keep the previous
+    # success across failures, even if the log sink or the disk is unavailable.
+    if [ "$status" = 0 ] && [ -n "$epoch" ]; then
+      (
+        umask 077
+        dir="$HOME/${jobMetricsDir}"
+        ${pkgs.coreutils}/bin/mkdir -p "$dir" || exit 1
+        tmp=$(${pkgs.coreutils}/bin/mktemp "$dir/.$name.XXXXXXXX") || exit 1
+        trap '${pkgs.coreutils}/bin/rm -f "$tmp"' EXIT
+        ${pkgs.coreutils}/bin/printf 'periodic_job_last_success_timestamp_seconds{periodic_job="%s"} %s\n' "$name" "$epoch" > "$tmp" &&
+          ${pkgs.coreutils}/bin/mv -fT "$tmp" "$dir/$name.prom"
+      ) || echo "Could not record last success of $name" >&2
+    fi
+    echo "periodic_job=$name exit_status=$status time=$finished"
     exit "$status"
   '';
 
@@ -59,14 +74,15 @@
     name = "periodic-jobs";
     rules =
       pkgs.lib.mapAttrsToList (name: {interval, ...}: let
-        window = "${toString (pkgs.lib.max 900 (3 * interval))}s";
+        window = toString (pkgs.lib.max 900 (3 * interval));
+        samples = ''periodic_job_last_success_timestamp_seconds{periodic_job="${name}"}[${window}s]'';
       in {
         alert = "PeriodicJobNotSucceeding";
-        # Matches the line that runPeriodicJob writes, which Alloy labels kind="job_outcome"
-        # (darwin-modules/observability.nix).
-        expr = ''absent_over_time({job="launchd", kind="job_outcome"} | logfmt | periodic_job="${name}" | exit_status="0" [${window}])'';
+        # Compare the completion time, not the scrape time. Look back over the
+        # full window so a gap in scrapes doesn't erase a known success.
+        expr = "time() - max(max_over_time(${samples})) >= ${window} or absent_over_time(${samples})";
         labels.periodic_job = name;
-        annotations.summary = "${name} has not succeeded in the last ${window}; see ${jobLogDir}/${name}.*.log";
+        annotations.summary = "No recorded success for ${name} in the last ${window}s. Check ${jobLogDir}/${name}.*.log";
       })
       jobs;
   };
@@ -137,7 +153,8 @@ in {
   # `launchd.agents`: those go in /Library/LaunchAgents and run as whoever logs in, ignoring
   # `UserName` (launchd.plist(5): it only applies to the system domain).
   launchd.user.agents = builtins.mapAttrs periodicJob periodicJobs;
-  lgtm.lokiRuleGroups = [(periodicJobRules periodicJobs)];
+  lgtm.jobMetricsDir = "${config.users.users.patrick.home}/${jobMetricsDir}";
+  lgtm.mimirRuleGroups = [(periodicJobRules periodicJobs)];
 
   # launchd appends to the jobs' logs and reopens them on every run, so newsyslog can rotate
   # them without signalling anyone (`N`; by default it would HUP syslogd).

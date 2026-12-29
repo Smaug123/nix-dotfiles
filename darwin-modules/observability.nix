@@ -31,25 +31,30 @@
     # The APFS Data volume is large enough that 90% full can still leave tens of GiB free.
     lokiWalDiskFullThreshold = 0.99;
   };
-  # Loki's ruler reads rule files from <directory>/<tenant>/; without auth_enabled, the tenant is
-  # "fake". The ruler only reads this directory, so it can live in the store.
-  lokiRulesDir = pkgs.runCommand "loki-rules" {} ''
-    mkdir -p $out/fake
-    cp ${yaml "rules.yaml" {groups = config.lgtm.lokiRuleGroups;}} $out/fake/rules.yaml
+  # Mimir's local ruler uses <directory>/<tenant>/*.yaml. Its single tenant
+  # is "anonymous". Keep the source read-only and the ruler's working copy writable.
+  mimirRulesDir = pkgs.runCommand "mimir-rules" {} ''
+    mkdir -p "$out/anonymous"
+    cp ${yaml "rules.yaml" {groups = config.lgtm.mimirRuleGroups;}} "$out/anonymous/rules.yaml"
   '';
   lokiConfig = yaml "loki.yaml" (lib.recursiveUpdate settings.loki {
-    # Loki's output goes to /tmp/loki.log (see `agent`), which nothing rotates. At the default
-    # "info" level, Loki logs every rule evaluation's queries, about 30 MB a day.
     server.log_level = "warn";
-    ruler.storage = {
-      type = "local";
-      local.directory = lokiRulesDir;
-    };
   });
   tempoConfig = yaml "tempo.yaml" settings.tempo;
-  mimirConfig = yaml "mimir.yaml" settings.mimir;
+  mimirConfig = yaml "mimir.yaml" (settings.mimir
+    // {
+      ruler_storage = {
+        backend = "local";
+        local.directory = mimirRulesDir;
+      };
+    });
 
-  alloyConfig = pkgs.writeText "config.alloy" ''
+  alloyConfig = pkgs.writeTextFile {
+    name = "config.alloy";
+    checkPhase = ''${pkgs.grafana-alloy}/bin/alloy validate "$out"'';
+    text = alloyText;
+  };
+  alloyText = ''
     // --- metrics: scrape local services, remote_write to Mimir -----------
     prometheus.remote_write "mimir" {
       endpoint {
@@ -69,10 +74,30 @@
       scrape_interval = "60s"
     }
 
+    // Success timestamps survive missed scrapes and Loki outages.
+    prometheus.exporter.unix "periodic_jobs" {
+      set_collectors = ["textfile"]
+      textfile {
+        directory = "${config.lgtm.jobMetricsDir}"
+      }
+    }
+
+    prometheus.scrape "periodic_jobs" {
+      targets         = prometheus.exporter.unix.periodic_jobs.targets
+      forward_to      = [prometheus.remote_write.mimir.receiver]
+      scrape_interval = "60s"
+    }
+
     // --- logs: tail periodic launchd jobs' logs, forward to Loki ----------
     loki.write "loki" {
       endpoint {
         url = "http://127.0.0.1:3100/loki/api/v1/push"
+        // Bound retries. The optional Alloy WAL also drops exhausted batches
+        // and would compete for disk space with Loki's WAL.
+        min_backoff_period  = "500ms"
+        max_backoff_period  = "1m"
+        max_backoff_retries = 20
+        remote_timeout      = "10s"
       }
     }
 
@@ -93,9 +118,8 @@
     // read again after Alloy loses its place in the file, would pass for a recent one. Outcome
     // lines (from hosts/darwin.nix's runPeriodicJob) carry the time the job finished; use that.
     // A replayed old outcome then lands at its original time (or Loki rejects it as out of
-    // order), outside the window the alert rules look at.
-    // Outcome lines also get their own stream (kind="job_outcome", which the alert rules select
-    // on). Loki rejects a line more than an hour older than the newest in its stream, and the
+    // order). Outcome lines also get their own stream (kind="job_outcome").
+    // Loki rejects a line more than an hour older than the newest in its stream, and the
     // job's other output is stamped when Alloy reads it, so after Alloy catches up, sharing a
     // stream with that output would get recent outcomes rejected.
     loki.process "job_logs" {
@@ -181,6 +205,9 @@
     plugins      = ${grafanaDir}/plugins
     provisioning = ${grafanaProvisioning}
 
+    [log]
+    mode = console
+
     [security]
     admin_user     = admin
     admin_password = $__file{${grafanaSecrets.adminPasswordFile}}
@@ -246,6 +273,15 @@
     cp ${dashboardProviderYaml} $out/dashboards/lgtm.yaml
   '';
 
+  # launchd's long-running agents keep their descriptors open. Let s6-log own
+  # the files and rotate while the service keeps writing to the same pipe.
+  withRotatingLog = pkgs.writeShellScript "with-rotating-log" ''
+    dir="$HOME/Library/Logs/lgtm/$1"
+    shift
+    ${pkgs.coreutils}/bin/mkdir -p -m 700 "$dir" || exit 1
+    exec "$@" > >(exec ${pkgs.s6}/bin/s6-log -b -- n4 s1048576 "$dir") 2>&1
+  '';
+
   # Each agent prepares only the state it owns, then becomes its service.
   agent = {
     name,
@@ -263,23 +299,50 @@
       '';
     };
   in {
-    command = "${lib.getExe start} > /tmp/${name}.log 2>&1";
+    command = "${withRotatingLog} ${name} ${lib.getExe start}";
     serviceConfig = {
       KeepAlive = true;
       RunAtLoad = true;
     };
   };
 in {
-  options.lgtm.lokiRuleGroups = lib.mkOption {
+  options.lgtm.jobMetricsDir = lib.mkOption {
+    type = lib.types.str;
+    description = "Directory containing the launchd jobs' Prometheus textfiles.";
+  };
+  options.lgtm.mimirRuleGroups = lib.mkOption {
     type = lib.types.listOf (lib.types.attrsOf lib.types.anything);
     default = [];
     description = ''
-      Prometheus-style rule groups, with LogQL expressions, for Loki's ruler to evaluate.
+      Prometheus rule groups for Mimir's ruler to evaluate independently of Loki.
       No Alertmanager is configured, so alerts show in Grafana's alert list and notify no one.
     '';
   };
 
   config = {
+    lgtm.mimirRuleGroups = [
+      {
+        name = "logging";
+        rules = [
+          {
+            alert = "AlloyDroppedLogEntries";
+            expr = ''sum(increase(loki_write_dropped_entries_total{job="alloy"}[15m])) > 0'';
+            annotations.summary = "Alloy dropped log entries in the last 15 minutes.";
+          }
+          {
+            alert = "LokiWalDiskFull";
+            expr = ''sum(increase(loki_ingester_wal_disk_full_failures_total{job="loki"}[15m])) > 0'';
+            annotations.summary = "Loki could not write to its WAL due to disk pressure in the last 15 minutes.";
+          }
+          {
+            alert = "LokiWalLowDiskSpace";
+            # Despite the name this gauge is a fraction. Warn before the 99% cutoff.
+            expr = ''max(loki_ingester_wal_disk_usage_percent{job="loki"}) >= 0.98'';
+            annotations.summary = "Loki's volume is at least 98% full. Free space before WAL writes stop at 99%.";
+          }
+        ];
+      }
+    ];
     # Have Determinate Nix (both the daemon and the CLI, which each read this file) send OpenTelemetry
     # traces to Alloy's OTLP/HTTP receiver, which forwards them to Tempo. Merged with the lines that
     # rosetta-builder.nix contributes. The daemon reads this only at startup:
@@ -304,13 +367,13 @@ in {
 
       mimir = agent {
         name = "mimir";
-        dirs = map (d: "${mimirDir}/${d}") ["data" "blocks" "tsdb-sync" "tsdb" "ruler" "compactor"];
+        dirs = map (d: "${mimirDir}/${d}") ["data" "blocks" "tsdb-sync" "tsdb" "data-ruler" "compactor"];
         exec = "${pkgs.mimir}/bin/mimir --config.file=${mimirConfig}";
       };
 
       alloy = agent {
         name = "alloy";
-        dirs = [alloyDir];
+        dirs = [alloyDir config.lgtm.jobMetricsDir];
         exec = "${pkgs.grafana-alloy}/bin/alloy run ${alloyConfig} --server.http.listen-addr=127.0.0.1:12345 --storage.path=${lib.escapeShellArg alloyDir} --disable-reporting";
       };
 

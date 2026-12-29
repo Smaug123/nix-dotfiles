@@ -11,6 +11,23 @@ The check generates one second of silence, runs `normalize.sh`, verifies the
 result names the pinned large-v3 model and contains a transcription array.
 The first build needs the same 3.1 GB model as the Darwin home configuration.
 
+## Darwin logging outages
+
+Run `nix build --no-link --print-build-logs .#checks.aarch64-darwin.logging-outages`.
+The check runs the launchd wrapper in a temporary home, limits file writes to
+one byte to simulate a storage failure, tests the Mimir rules with promtool
+and rotates a continuous stream of agent output. It leaves running services alone.
+
+During a Loki outage, read the last successful Unix timestamp for each job
+in `~/Library/Application Support/periodic-jobs/*.prom`. Alloy scrapes those
+files once a minute. Mimir evaluates the alerts shown in Grafana. The original
+job logs remain in `~/Library/Logs/periodic-jobs`. A log batch can still be
+dropped after 20 attempts, even with Alloy's experimental WAL enabled.
+
+For Alloy, Grafana, Loki, Mimir and Tempo, look under
+`~/Library/Logs/lgtm/<service>/current` using the lowercase service name.
+Each directory keeps the current log and four archives of about 1 MiB each.
+
 ## Grafana secrets
 
 Run the shared startup check on Darwin or Linux with `nix flake check`.

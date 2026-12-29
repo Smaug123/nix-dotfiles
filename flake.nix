@@ -230,6 +230,7 @@
                 '';
             }
             // nixpkgs.lib.optionalAttrs (system == "aarch64-darwin") {
+              logging-outages = import ./tests/logging-outages.nix {host = self.darwinConfigurations.patrick;};
               whisper =
                 (import ./home-manager/whisper.nix {
                   pkgs = self.darwinConfigurations.patrick.pkgs;
