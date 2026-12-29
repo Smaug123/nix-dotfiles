@@ -48,7 +48,7 @@ def invoke(response=SUCCESS, status=200, *, on_request=None, args=()):
             on_request()
         if callable(response):
             return response(url, urllib.parse.parse_qs(data.decode()))
-        body = io.BytesIO(json.dumps(response).encode())
+        body = io.BytesIO(response if isinstance(response, bytes) else json.dumps(response).encode())
         if status != 200:
             raise urllib.error.HTTPError(url, status, "Bad Request", {}, body)
         return body
@@ -198,12 +198,17 @@ class TokenFileTest(unittest.TestCase):
 
         def endpoint(url, params):
             self.assert_locked("grant_type" in params)
-            return io.BytesIO(json.dumps(next(replies)).encode())
+            reply = next(replies)
+            body = io.BytesIO(json.dumps(reply).encode())
+            if "error" in reply:
+                raise urllib.error.HTTPError(url, 400, "Bad Request", {}, body)
+            return body
 
         with patch("time.sleep", side_effect=lambda _: self.assert_locked(False)) as sleep:
             result = invoke(endpoint, args=["--authorize", "--authflow", "devicecode"])
         self.assertEqual(sleep.call_count, 2)
         self.assertEqual(result[:2], (0, SECRETS["new_access"] + "\n"))
+        self.assertNotIn("HTTP 400", result[2])
 
     def test_stalled_lock_prevents_authorization(self):
         def busy(*_):
@@ -234,8 +239,19 @@ class TokenFileTest(unittest.TestCase):
     def test_refresh_rejected(self):
         code, _, err = invoke({"error": "invalid_grant", "error_description": "Bad Request"}, 400)
         self.assertEqual(code, 1)
+        self.assertIn("HTTP 400", err)
         self.assertIn("invalid_grant", err)
         self.assertEqual(json.loads(tok.read_bytes()), self.saved)
+
+    def test_http_error_diagnostics(self):
+        for args in ([], ["--authorize"]):
+            for body in (b"<html>PRIVATE BODY</html>", {"message": "PRIVATE BODY"}, SUCCESS):
+                with self.subTest(args=args), patch("builtins.input", return_value="code"):
+                    code, _, err = invoke(body, 503, args=args)
+                    self.assertEqual(code, 1)
+                    self.assertIn("HTTP 503", err)
+                    self.assertNotIn("PRIVATE BODY", err)
+                    self.assertEqual(json.loads(tok.read_bytes()), self.saved)
 
     def test_request_deadline(self):
         for phase in ("connect", "read", "authorize", "masked"):
@@ -412,6 +428,29 @@ class TokenFileTest(unittest.TestCase):
             self.assertEqual(invoke(args=["--authorize"])[0], 1)
         self.assertFalse(tok.exists())
         self.assertEqual(invoke({"error": "invalid_grant"}, 400)[:2], (0, SECRETS["new_access"] + "\n"))
+
+    def test_deleting_first_grant_after_interrupted_recovery(self):
+        tok.unlink()
+        with patch("builtins.input", side_effect=["google", "authcode", "a@example.com", "code"]), \
+                patch.object(os, "replace", side_effect=InterruptedError()):
+            self.assertEqual(invoke(args=["--authorize"])[0], 1)
+
+        replace = os.replace
+
+        def stop_after_publication(src, dst):
+            replace(src, dst)
+            if Path(dst) == tok.resolve():
+                raise InterruptedError()
+
+        with patch.object(os, "replace", stop_after_publication):
+            self.assertEqual(invoke()[0], 1)
+        self.assertEqual(json.loads(tok.read_bytes())["refresh_token"], SECRETS["new_refresh"])
+        tok.unlink()
+        try:
+            self.assertEqual(invoke()[0], 1)
+            self.assertFalse(tok.exists())
+        finally:
+            tok.write_text(json.dumps(self.saved))
 
     def test_recover_authorization_before_cached_read(self):
         self.saved["access_token_expiration"] = (datetime.now() + timedelta(hours=1)).isoformat()

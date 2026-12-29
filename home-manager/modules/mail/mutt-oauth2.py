@@ -152,7 +152,7 @@ def update_id(previous, updated):
     return hashlib.sha256(json.dumps([previous, contents], sort_keys=True).encode()).hexdigest()
 
 
-def publish(pending, updated):
+def publish(pending, updated, *, recovered_from=None):
     try:
         fd = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, 'w') as output:
@@ -160,6 +160,11 @@ def publish(pending, updated):
             json.dump(updated, output)
             output.flush()
             os.fsync(fd)
+        if recovered_from is not None:
+            # Collapse the two copies before publishing. Even a crash just
+            # after publication must leave no first grant to replay on deletion.
+            os.replace(pending, recovered_from)
+            pending = recovered_from
         os.replace(pending, path)
     except OSError as err:
         # Even close can report an error after writing a complete grant.
@@ -188,8 +193,7 @@ def recover(pending, retry, previous):
             source.unlink()
             continue
         destination.unlink(missing_ok=True)
-        publish(destination, staged)
-        source.unlink()
+        publish(destination, staged, recovered_from=source)
         return staged
     return previous
 
@@ -313,11 +317,13 @@ def request(endpoint, params):
     # even inside a blocked resolver, before we start any file publication.
     signal.signal(signal.SIGALRM, signal.SIG_DFL)
     signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})
+    http_error = None
     signal.alarm(30)
     try:
         try:
             stream = urllib.request.urlopen(endpoint, urllib.parse.urlencode(params).encode(), timeout=30)
         except urllib.error.HTTPError as err:
+            http_error = err.code
             stream = err  # OAuth can return e.g. authorization_pending with HTTP 400.
         with stream:
             response = json.load(stream)
@@ -326,22 +332,26 @@ def request(endpoint, params):
     except (TimeoutError, urllib.error.URLError):
         sys.exit('Could not reach token endpoint.')
     except ValueError:
+        if http_error:
+            sys.exit(f'Token endpoint returned HTTP {http_error}.')
         sys.exit('Invalid response from token endpoint.')
     finally:
         signal.alarm(0)
-    if args.debug:
-        log('Response:', json.dumps(redacted(response)))
-    return response
-
-
-def check_response(response):
+    if ('device_code' in params and http_error in (None, 400)
+            and response.get('error') == 'authorization_pending'):
+        return None
+    if http_error:
+        log(f'Token endpoint returned HTTP {http_error}.')
+        if 'error' not in response:
+            sys.exit(1)
     if 'error' in response:
         log(response['error'])
-        if 'error_description' in response:
-            log(response['error_description'])
         if not args.authorize:
             log(f'Perhaps refresh token invalid. Authorize again with: {REAUTHORIZE}')
         sys.exit(1)
+    if args.debug:
+        log('Response:', json.dumps(redacted(response)))
+    return response
 
 
 def exchange(account, authorization=None):
@@ -364,9 +374,8 @@ def exchange(account, authorization=None):
         else:
             params = authorization
         response = request(registration['token_endpoint'], params)
-        if 'device_code' in params and response.get('error') == 'authorization_pending':
+        if response is None:
             return None
-        check_response(response)
         updated = {**(previous or account), **token_changes(response)}
         updated['_update_id'] = update_id(previous, updated)
         publish(pending, updated)
@@ -451,7 +460,6 @@ if args.authorize:
 
     elif authflow == 'devicecode':
         response = request(registration['devicecode_endpoint'], p)
-        check_response(response)
         log(response['message'])
         del p['scope']
         p.update({'grant_type': 'urn:ietf:params:oauth:grant-type:device_code',
