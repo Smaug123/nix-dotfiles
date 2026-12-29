@@ -21,11 +21,14 @@
       menu = "${pkgs.fuzzel}/bin/fuzzel";
       window = {border = 5;};
       bars = [
-        {command = "${pkgs.waybar}/bin/waybar";}
+        {command = "${config.programs.waybar.package}/bin/waybar";}
       ];
     };
     extraConfig = builtins.replaceStrings ["@@WL-COPY@@" "@@GRIM@@" "@@SLURP@@" "@@WPCTL@@"] ["${pkgs.wl-clipboard}/bin/wl-copy" "${pkgs.grim}/bin/grim" "${pkgs.slurp}/bin/slurp" "${pkgs.wireplumber}/bin/wpctl"] (builtins.readFile ./sway.conf);
   };
+
+  # Waybar's MPRIS module follows the active player through this session service.
+  config.services.playerctld.enable = true;
 
   config.programs.waybar = {
     enable = true;
@@ -35,25 +38,17 @@
         layer = "top";
         height = 34;
         spacing = 8;
-        modules-left = ["sway/workspaces" "sway/mode" "sway/scratchpad" "custom/media"];
+        modules-left = ["sway/workspaces" "sway/mode" "sway/scratchpad" "mpris"];
         modules-center = ["sway/window"];
         modules-right = lib.concatLists [
           ["idle_inhibitor" "pulseaudio" "network" "cpu" "memory" "temperature"]
           (lib.optional config.machine.laptop "backlight")
-          ["keyboard-state" "sway/language"]
+          # Sway reports the layout. Waybar's keyboard-state requires raw input access.
+          ["sway/language"]
           (lib.optional config.machine.laptop "battery")
           ["clock" "tray" "custom/power"]
         ];
 
-        "keyboard-state" = {
-          "numlock" = true;
-          "capslock" = true;
-          "format" = "{name} {icon}";
-          "format-icons" = {
-            "locked" = "";
-            "unlocked" = "";
-          };
-        };
         "sway/mode" = {
           "format" = "<span style=\"italic\">{}</span>";
         };
@@ -135,18 +130,18 @@
           };
           "on-click" = "${pkgs.pavucontrol}/bin/pavucontrol";
         };
-        "custom/media" = {
-          "format" = "{icon} {text}";
-          "return-type" = "json";
+        "mpris" = {
+          "format" = "{player_icon} {status_icon} {dynamic}";
+          "dynamic-order" = ["artist" "title"];
           "max-length" = 40;
-          "format-icons" = {
+          "player-icons" = {
             "spotify" = "";
             "default" = "🎜";
           };
-          "escape" = true;
-          "exec" = let
-            python = pkgs.python312.withPackages (ppkgs: [ppkgs.pygobject3]);
-          in "${python}/bin/python ${./modules/waybar/mediaplayer.py} 2> /dev/null";
+          "status-icons" = {
+            "playing" = "";
+            "paused" = "";
+          };
         };
         "custom/power" = {
           "format" = "⏻ ";
