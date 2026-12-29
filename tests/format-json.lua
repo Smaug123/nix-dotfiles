@@ -1,0 +1,39 @@
+-- Load the same initLua as Home Manager, without starting the UI plugins.
+package.loaded["which-key"] = { add = function() end }
+for _, name in ipairs({ "pickers", "actions.state", "actions", "finders", "config" }) do
+	package.loaded["telescope." .. name] = {}
+end
+dofile(arg[1])
+
+local function contents()
+	return vim.api.nvim_buf_get_lines(0, 0, -1, true)
+end
+
+local error_message
+vim.notify = function(message, level)
+	if level == vim.log.levels.ERROR then
+		error_message = message
+	end
+end
+
+for _, input in ipairs({ { "" }, { "{" }, { '{"key":', "  42,}" }, { "true false" } }) do
+	vim.api.nvim_buf_set_lines(0, 0, -1, true, input)
+	local tick = vim.b.changedtick
+	error_message = nil
+	FormatJson()
+	assert(vim.b.changedtick == tick and vim.deep_equal(contents(), input), "overwrote " .. vim.inspect(input))
+	assert(error_message and #error_message > 0, "missing diagnostic")
+end
+
+-- Formatting must work outside a project shell, even with no Python on PATH.
+vim.env.PATH = ""
+for _, value in ipairs({ false, 0, vim.NIL, "café\nβ", { 1, true, vim.NIL }, { name = "value" } }) do
+	vim.api.nvim_buf_set_lines(0, 0, -1, true, { vim.json.encode(value) })
+	FormatJson()
+	local formatted = contents()
+	assert(vim.deep_equal(vim.json.decode(table.concat(formatted, "\n")), value))
+	assert(formatted[#formatted] ~= "")
+	FormatJson()
+	assert(vim.deep_equal(contents(), formatted))
+end
+assert(vim.deep_equal(contents(), { "{", '    "name": "value"', "}" }))

@@ -137,7 +137,17 @@ function RemoveCarriageReturn()
 end
 
 function FormatJson()
-	vim.cmd("%!python -m json.tool")
+	local lines = vim.api.nvim_buf_get_lines(0, 0, -1, true)
+	local result = vim.system({ "_PYTHON_", "-I", "-m", "json.tool" }, { stdin = lines, text = true }):wait()
+	if result.code ~= 0 or result.signal ~= 0 or result.stdout == "" then
+		vim.notify("JSON formatting failed: " .. vim.trim(result.stderr), vim.log.levels.ERROR)
+		return
+	end
+
+	local formatted = vim.split(result.stdout, "\n", { trimempty = true })
+	if not vim.deep_equal(lines, formatted) then
+		vim.api.nvim_buf_set_lines(0, 0, -1, true, formatted)
+	end
 end
 
 function ChangeToCurrentDirectory()
