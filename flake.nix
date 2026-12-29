@@ -73,6 +73,11 @@
       };
     };
     checks = let
+      waybar = host:
+        import ./tests/waybar.nix {
+          inherit (host) pkgs;
+          home = host.config.home-manager.users.patrick;
+        };
       fmt-check = system: let
         pkgs = import nixpkgs {inherit config system;};
       in
@@ -192,7 +197,11 @@
                   pkgs = self.darwinConfigurations.patrick.pkgs;
                 }).smokeTest;
             }
+            // nixpkgs.lib.optionalAttrs (system == "aarch64-linux") {
+              waybar = waybar self.nixosConfigurations.earthworm;
+            }
             // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
+              waybar = waybar self.nixosConfigurations.capybara;
               capybara-vm = import ./tests/capybara-vm.nix {
                 pkgs = import nixpkgs {inherit config system;};
                 modules = nixosHostModules [./hosts/capybara.nix];

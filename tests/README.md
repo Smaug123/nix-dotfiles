@@ -19,6 +19,17 @@ simulates a second startup winning the race to create the files. It checks
 permissions and verifies that retries preserve the completed secrets.
 The check runs without a VM or access to the host's Grafana data.
 
+## Waybar on Linux
+
+Run the check for Capybara with `nix build --no-link .#checks.x86_64-linux.waybar`
+or for Earthworm with `nix build --no-link .#checks.aarch64-linux.waybar`.
+
+The check loads the host's Waybar configuration and style under headless Sway.
+It starts playerctld and two mock players on a private D-Bus session, then reads
+the visible labels through the accessibility API. It checks missing titles and
+artists, markup escaping, playback state and switching between players.
+It needs no physical input devices or running desktop session.
+
 ## Capybara VM
 
 Run capybara's VM check on an x86_64 Linux machine with KVM:
