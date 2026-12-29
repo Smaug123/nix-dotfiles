@@ -1,11 +1,8 @@
 {
   pkgs,
   config,
-  whisper,
   ...
-}: let
-  whisperPkgs = whisper.packages.${pkgs.stdenv.hostPlatform.system};
-in {
+}: {
   imports = [./rider ./modules/safari-widget.nix];
 
   rider = {
@@ -13,14 +10,7 @@ in {
     dotnet = pkgs.dotnet-sdk_8;
   };
 
-  home.packages = [
-    whisperPkgs.default
-    whisperPkgs.normalize
-    # "Damaged and can't be opened"
-    #pkgs.bcompare
-    #pkgs.gdb
-    #pkgs.handbrake
-  ];
+  home.packages = (import ./whisper.nix {inherit pkgs;}).packages;
 
   programs.vscode = {
     profiles.default = {

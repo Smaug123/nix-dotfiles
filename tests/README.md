@@ -1,3 +1,18 @@
+## Whisper on Apple Silicon
+
+Run the smoke test on macOS with `nix flake check` or on its own with
+
+```sh
+nix build --no-link --print-build-logs .#checks.aarch64-darwin.whisper
+```
+
+The check generates one second of silence, runs `normalize.sh`, verifies the
+16 kHz sample rate, then runs `whisper-cpp` on the CPU. It checks that the JSON
+result names the pinned large-v3 model and contains a transcription array.
+The first build needs the same 3.1 GB model as the Darwin home configuration.
+
+## Capybara VM
+
 Run capybara's VM check on an x86_64 Linux machine with KVM:
 
 ```sh
