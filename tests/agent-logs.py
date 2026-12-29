@@ -12,7 +12,7 @@ logger = sys.argv.pop(1)
 root = Path.home() / "Library/Logs/lgtm"
 
 
-def run(name, script, timeout=10, terminate=False):
+def run(name, script, *, terminate=False, drain_timeout=None):
     # launchd cleans up the remaining process group as soon as its job exits.
     def timed_out(*_):
         raise TimeoutError(name)
@@ -21,10 +21,15 @@ def run(name, script, timeout=10, terminate=False):
     proc = subprocess.Popen([logger, name, "sh", "-c", script], start_new_session=True)
     try:
         # A timed wait polls with backoff, masking the race with the logger.
-        signal.alarm(timeout)
-        if terminate:
-            while not (root / name / "current").exists():
+        # Allow for process startup and several MiB of I/O in a busy builder.
+        signal.alarm(120)
+        if terminate or drain_timeout is not None:
+            while not (root / name / "current").exists() and proc.poll() is None:
                 time.sleep(0.01)
+        if drain_timeout is not None:
+            # The first output proves both the service and the logger started.
+            signal.alarm(drain_timeout)
+        if terminate:
             proc.terminate()
         return proc.wait()
     finally:
@@ -77,7 +82,7 @@ class AgentLogs(unittest.TestCase):
 
     def test_inherited_pipe(self):
         # A descendant holding the pipe open must not keep launchd waiting.
-        self.assertEqual(run("child", "sleep 60 & echo done; exit 3", timeout=6), 3)
+        self.assertEqual(run("child", "sleep 60 & echo done; exit 3", drain_timeout=6), 3)
         self.assertEqual((root / "child/current").read_text(), "done\n")
 
 

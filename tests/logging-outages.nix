@@ -2,12 +2,15 @@
   inherit (host) pkgs;
   inherit (host.config.launchd.user) agents;
   runner = builtins.head (pkgs.lib.splitString " " agents.mbsync-gmail.command);
-  logger = builtins.head (pkgs.lib.splitString " " agents.alloy.command);
+  alloyCommand = pkgs.lib.splitString " " agents.alloy.command;
+  logger = builtins.head alloyCommand;
+  alloyStart = builtins.elemAt alloyCommand 2;
   yaml = (pkgs.formats.yaml {}).generate;
   groups = host.config.lgtm.mimirRuleGroups;
   rules = yaml "rules.yaml" {inherit groups;};
   jobs = (pkgs.lib.findFirst (g: g.name == "periodic-jobs") (throw "missing job rules") groups).rules;
   logging = (pkgs.lib.findFirst (g: g.name == "logging") (throw "missing logging rules") groups).rules;
+  firing = name: time: alerts name time [(pkgs.lib.findFirst (r: r.alert == name) (throw "missing ${name}") logging)];
   minutely = builtins.filter (j: pkgs.lib.hasPrefix "mbsync-" j.labels.periodic_job) jobs;
   alerts = name: time: expected: {
     alertname = name;
@@ -45,6 +48,37 @@
             (alerts rule.alert "2m" [rule])
           ])
           logging;
+      }
+      {
+        # Both failures happened before the first scrape. The counters stay
+        # flat, while Loki remains above its cutoff for more than 15 minutes.
+        interval = "1m";
+        input_series = [
+          {
+            series = ''process_start_time_seconds{job="alloy",instance="local"}'';
+            values = "0+0x17";
+          }
+          {
+            series = ''loki_write_dropped_entries_total{job="alloy",instance="local",reason="ingester_error"}'';
+            values = "1+0x17";
+          }
+          {
+            series = ''loki_ingester_wal_disk_full_failures_total{job="loki"}'';
+            values = "1+0x17";
+          }
+          {
+            series = ''loki_ingester_wal_disk_usage_percent{job="loki"}'';
+            values = "0.995+0x15 0.99 0.985";
+          }
+        ];
+        alert_rule_test = [
+          (firing "AlloyDroppedLogEntries" "1m")
+          (alerts "AlloyDroppedLogEntries" "16m" [])
+          (firing "LokiWalDiskFull" "1m")
+          (firing "LokiWalDiskFull" "16m")
+          (alerts "LokiWalDiskFull" "17m" [])
+          (firing "LokiWalLowDiskSpace" "17m")
+        ];
       }
       {
         interval = "1m";
@@ -91,6 +125,14 @@ in
       mkdir -p "$HOME"
       ${pkgs.python3}/bin/python3 -I ${./periodic-jobs.py} ${runner}
       ${pkgs.prometheus.cli}/bin/promtool test rules ${testRules}
+      # Block the textfile directory and exercise Alloy's startup script in
+      # the disposable home, replacing the final server invocation with true.
+      mkdir -p "$HOME/Library/Application Support"
+      touch "$HOME/Library/Application Support/periodic-jobs"
+      substitute ${alloyStart} alloy-start \
+        --replace-fail "${host.config.users.users.patrick.home}/" "$HOME/" \
+        --replace-fail "${pkgs.grafana-alloy}/bin/alloy run" "${pkgs.coreutils}/bin/true"
+      bash alloy-start
       ${pkgs.python3}/bin/python3 -I ${./agent-logs.py} ${logger}
       mkdir "$out"
     ''

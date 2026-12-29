@@ -322,13 +322,25 @@ in {
         rules = [
           {
             alert = "AlloyDroppedLogEntries";
-            expr = ''sum(increase(loki_write_dropped_entries_total{job="alloy"}[15m])) > 0'';
+            # A drop before the first self-scrape has no baseline for increase().
+            # During a process's first 15 minutes every drop it reports is recent.
+            expr = ''
+              sum(increase(loki_write_dropped_entries_total{job="alloy"}[15m])) > 0
+              or sum(
+                loki_write_dropped_entries_total{job="alloy"}
+                and on(job, instance) ((time() - process_start_time_seconds{job="alloy"} >= 0) < 900)
+              ) > 0
+            '';
             annotations.summary = "Alloy dropped log entries in the last 15 minutes.";
           }
           {
             alert = "LokiWalDiskFull";
-            expr = ''sum(increase(loki_ingester_wal_disk_full_failures_total{job="loki"}[15m])) > 0'';
-            annotations.summary = "Loki could not write to its WAL due to disk pressure in the last 15 minutes.";
+            # The counter increments only when Loki starts blocking writes.
+            expr = ''
+              sum(increase(loki_ingester_wal_disk_full_failures_total{job="loki"}[15m])) > 0
+              or max(loki_ingester_wal_disk_usage_percent{job="loki"}) >= ${toString settings.loki.ingester.wal.disk_full_threshold}
+            '';
+            annotations.summary = "Loki is at its WAL disk cutoff or blocked writes in the last 15 minutes.";
           }
           {
             alert = "LokiWalLowDiskSpace";
@@ -369,7 +381,8 @@ in {
 
       alloy = agent {
         name = "alloy";
-        dirs = [alloyDir config.lgtm.jobMetricsDir];
+        # Jobs create their own textfile directory. Alloy must also start without it.
+        dirs = [alloyDir];
         exec = "${pkgs.grafana-alloy}/bin/alloy run ${alloyConfig} --server.http.listen-addr=127.0.0.1:12345 --storage.path=${lib.escapeShellArg alloyDir} --disable-reporting";
       };
 
