@@ -1,7 +1,49 @@
 local venv_selector = require("venv-selector")
 
+-- Include the starting directory, without expanding literal '$' in paths.
+local function ancestors(cwd)
+	return vim.fs.parents(vim.fs.joinpath(cwd, "."))
+end
+
+-- The pinned selector's Pyright hook changes the first client globally.
+-- Prefer the originating file, then the nearest workspace containing cwd.
+local function project_pyright()
+	local buffer = vim.api.nvim_get_current_buf()
+	if vim.bo.filetype == "TelescopePrompt" then
+		-- venv-selector activates the environment before closing the picker.
+		local picker = require("telescope.actions.state").get_current_picker(buffer)
+		if picker and vim.api.nvim_win_is_valid(picker.original_win_id) then
+			buffer = vim.api.nvim_win_get_buf(picker.original_win_id)
+		end
+	end
+	local clients = vim.lsp.get_clients({ name = "pyright" })
+	for _, client in ipairs(clients) do
+		if client.attached_buffers[buffer] then
+			return client
+		end
+	end
+	for dir in ancestors(vim.fn.getcwd()) do
+		for _, client in ipairs(clients) do
+			if client.root_dir == dir then
+				return client
+			end
+		end
+	end
+end
+
+-- Count explicit selections even when the user reselects the same interpreter.
+local selections = 0
+local function on_selection(_, python)
+	selections = selections + 1
+	local client = project_pyright()
+	if client then
+		client.settings = vim.tbl_deep_extend("force", client.settings, { python = { pythonPath = python } })
+		client:notify("workspace/didChangeConfiguration", { settings = nil })
+	end
+end
+
 venv_selector.setup({
-	changed_venv_hooks = { venv_selector.hooks.pyright },
+	changed_venv_hooks = { on_selection },
 	name = { "venv", ".venv" },
 	search_venv_managers = true,
 })
@@ -29,53 +71,83 @@ function SelectVenv()
 	end
 end
 
-local function find_requirements_txt(start_path)
-	local path = vim.fn.fnamemodify(start_path, ":p")
-	while path and #path > 1 do
-		local req_path = path .. "requirements.txt"
-		if vim.fn.filereadable(req_path) ~= 0 then
-			return req_path
-		end
-		path = vim.fn.fnamemodify(path, ":h")
+local function load_venv(venv_dir)
+	local venv = require("venv-selector.venv")
+	local entry = { value = venv_dir }
+	venv.set_venv_and_system_paths(entry)
+	if venv_selector.get_active_venv() == venv_dir then
+		venv.cache_venv(entry)
 	end
-	return nil
 end
 
--- TODO: make this one work
-local function load_venv(venv_dir)
-	require("venv-selector.venv").load()
-	require("venv-selector.venv").set_venv_and_system_paths(venv_dir)
-	require("venv-selector.venv").cache_venv(venv_dir)
+local function find_requirements(cwd)
+	for dir in ancestors(cwd) do
+		local path = vim.fs.joinpath(dir, "requirements.txt")
+		local stat = vim.uv.fs_stat(path)
+		if stat and stat.type == "file" then
+			return path
+		end
+	end
 end
 
 function CreateVenv()
-	local requirements_path = find_requirements_txt(vim.fn.getcwd())
-	local venv_dir
-	if not requirements_path then
-		print("requirements.txt not found; creating fresh venv in current working directory.")
-		venv_dir = vim.fn.getcwd() .. "/.venv"
-	else
-		venv_dir = vim.fn.fnamemodify(requirements_path, ":h") .. "/.venv"
-	end
+	local cwd = vim.fn.getcwd()
+	local requirements_path = find_requirements(cwd)
+	local project = requirements_path and vim.fs.dirname(requirements_path) or cwd
+	local venv_dir = vim.fs.joinpath(project, ".venv")
 
 	print("Creating virtual environment in " .. venv_dir)
 
-	-- Create virtual environment
-	vim.fn.system("python -m venv " .. vim.fn.shellescape(venv_dir))
+	-- Use the project's interpreter, but don't import a local venv.py or pip.py.
+	local ok, process = pcall(vim.system, { "python", "-I", "-m", "venv", venv_dir }, { text = true })
+	if not ok then
+		vim.notify("Could not start Python: " .. tostring(process), vim.log.levels.ERROR)
+		return
+	end
+	local result = process:wait()
+	if result.code ~= 0 or result.signal ~= 0 then
+		vim.notify(
+			"Could not create " .. venv_dir .. ": " .. vim.trim(result.stderr .. result.stdout),
+			vim.log.levels.ERROR
+		)
+		return
+	end
 
 	-- Install requirements
 	if requirements_path then
 		print("Installing requirements from " .. requirements_path)
+		local buffer = vim.api.nvim_get_current_buf()
+		local previous_selections = selections
+		local previous_venv = venv_selector.get_active_venv()
 		local context = BuildUtils.create_window()
 		BuildUtils.run(
 			venv_dir .. "/bin/python",
-			{ "-m", "pip", "install", "-r", requirements_path },
-			"venv creation",
+			{ "-I", "-m", "pip", "install", "-r", requirements_path },
+			"pip install",
 			context,
 			function(_, _, _) end,
-			function(_, _, _)
-				load_venv(venv_dir)
-			end
+			function(_, code, signal)
+				if code ~= 0 or signal ~= 0 then
+					return
+				end
+				-- The selector uses the current working directory as the cache key.
+				if
+					vim.fn.getcwd() ~= cwd
+					or selections ~= previous_selections
+					or venv_selector.get_active_venv() ~= previous_venv
+					or not vim.api.nvim_buf_is_loaded(buffer)
+				then
+					vim.notify(
+						"Project or environment changed. Skipping activation of " .. venv_dir,
+						vim.log.levels.WARN
+					)
+					return
+				end
+				vim.api.nvim_buf_call(buffer, function()
+					load_venv(venv_dir)
+				end)
+			end,
+			project
 		)
 	else
 		load_venv(venv_dir)
