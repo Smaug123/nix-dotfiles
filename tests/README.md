@@ -27,8 +27,7 @@ or for Earthworm with `nix build --no-link .#checks.aarch64-linux.waybar`.
 The check loads the host's Waybar configuration and style under headless Sway.
 It starts playerctld and two mock players on a private D-Bus session, then reads
 the visible labels through the accessibility API. It checks missing titles and
-artists, markup escaping, switching players, and stopping and restarting
-playback while the player stays connected.
+artists, markup escaping, playback state and switching between players.
 It needs no physical input devices or running desktop session.
 
 ## Capybara VM
