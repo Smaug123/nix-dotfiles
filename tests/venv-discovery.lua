@@ -8,9 +8,9 @@ local cache_file = require("venv-selector.config").settings.cache_file
 local install
 BuildUtils = {
 	create_window = function() end,
-	run = function(exe, args, _, _, _, complete)
+	run = function(exe, args, _, _, _, complete, cwd)
 		assert(not install)
-		install = { exe = exe, args = args, complete = complete }
+		install = { exe = exe, args = args, complete = complete, cwd = cwd }
 	end,
 }
 
@@ -20,7 +20,7 @@ local function project(name)
 	selector.deactivate_venv()
 	local dir = root .. "/" .. name
 	vim.fn.mkdir(dir, "p")
-	vim.api.nvim_set_current_dir(dir)
+	assert(vim.uv.chdir(dir))
 	return dir
 end
 
@@ -34,16 +34,33 @@ local function check_activation(expected)
 	assert((cached and cached.value) == expected)
 end
 
-local nested = project("with spaces/inner/src/tests")
+vim.env.PROJECT = "expanded"
+local nested = project("with spaces/$PROJECT/src/tests")
 local nearest = vim.fs.dirname(vim.fs.dirname(nested))
+local function pyright(dir)
+	return { root_dir = dir, settings = {}, notify = function() end }
+end
+local unrelated = pyright(root .. "/other")
+local target = pyright(nearest)
+local get_clients = vim.lsp.get_clients
+vim.lsp.get_clients = function(filter)
+	if filter and filter.name == "pyright" then
+		return { unrelated, target }
+	end
+	return get_clients(filter)
+end
 vim.fn.writefile({}, vim.fs.dirname(nearest) .. "/requirements.txt")
 vim.fn.writefile({}, nearest .. "/requirements.txt")
 CreateVenv()
 assert(install and install.exe == nearest .. "/.venv/bin/python", "missed nearest requirements.txt")
+assert(install.cwd == nearest and vim.fn.getcwd() == nested, "only pip should run in the project root")
 assert(vim.deep_equal(install.args, { "-m", "pip", "install", "-r", nearest .. "/requirements.txt" }))
 check_activation(nil)
 install.complete(nil, 0, 0)
 check_activation(nearest .. "/.venv")
+assert(not unrelated.settings.python)
+assert(target.settings.python.pythonPath == install.exe)
+vim.lsp.get_clients = get_clients
 
 local empty = project("no requirements")
 CreateVenv()
@@ -74,6 +91,17 @@ local complete = install.complete
 project("moved here")
 complete(nil, 0, 0)
 check_activation(nil)
+
+-- A manual choice wins even if pip completes in the same directory.
+local manual = project("manual")
+vim.fn.writefile({}, manual .. "/requirements.txt")
+CreateVenv()
+local entry = { value = empty .. "/.venv" }
+local venv = require("venv-selector.venv")
+venv.set_venv_and_system_paths(entry)
+venv.cache_venv(entry)
+install.complete(nil, 0, 0)
+check_activation(entry.value)
 
 project("no python")
 vim.env.PATH = ""
