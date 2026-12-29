@@ -7,8 +7,12 @@ vim.system = function()
 	error("unexpected request")
 end
 for _, attribute in ipairs({ "Include", "Update" }) do
-	for _, after in ipairs({ "", '<PackageReference Include="Other" Version="1.0.0" />' }) do
-		local line = "<PackageReference " .. attribute .. '="Central" />' .. after
+	for _, after in ipairs({
+		"/>",
+		'/><PackageReference Include="Other" Version="1.0.0" />',
+		[[Label='Previously Version="1.0.2"' />]],
+	}) do
+		local line = "<PackageReference " .. attribute .. '="Central" ' .. after
 		vim.api.nvim_set_current_line(line)
 		UpdateNuGetVersion()
 		assert(vim.api.nvim_get_current_line() == line)
@@ -29,6 +33,8 @@ vim.system = function(cmd)
 				{ ["@type"] = "RegistrationsBaseUrl/3.6.0", ["@id"] = "https://example.org/registrations/" },
 			},
 		}
+	else
+		assert(cmd[#cmd]:match("/packages/test%d+/index%.json$"), cmd[#cmd])
 	end
 	return {
 		wait = function()
@@ -73,10 +79,15 @@ vim.api.nvim_buf_get_lines = function(...)
 end
 
 local other = '<PackageReference Include="Other" Version="2.0.0" />'
+local formats = {
+	[[<PackageReference Include="Test%d" Version="%%s" />]],
+	[[<PackageReference Include="Test%d" Condition="'$(TargetFrameworkVersion)' >= '8.0'" Version="%%s" />]],
+	[[<PackageReference Update="Test%d" Label='See Include="OtherPackage"' Version="%%s" />]],
+	[[<PackageReference Version = '%%s' Include='Test%d' />]],
+	[[<PackageReference Include="Test%d" Label='Previously Version="1.0.2"' Version="%%s" />]],
+}
 for i, version in ipairs({ "1.0.2", "$(A)", "$(B)", "$(Missing)", "$(Cycle)" }) do
-	local reference = ([[<PackageReference Include="Test%d" Condition="'$(TargetFrameworkVersion)' >= '8.0'" Version="%%s" />]]):format(
-		i
-	)
+	local reference = formats[i]:format(i)
 	vim.api.nvim_buf_set_lines(0, 0, -1, true, {
 		reference:format(version) .. other,
 		"<A>1.0.2</A>",
@@ -95,3 +106,9 @@ for i, version in ipairs({ "1.0.2", "$(A)", "$(B)", "$(Missing)", "$(Cycle)" }) 
 	select_version(0)
 	assert(vim.api.nvim_get_current_line() == reference:format("1.0.250") .. other)
 end
+
+-- A selection made after the original line changed must not overwrite it.
+UpdateNuGetVersion()
+vim.api.nvim_set_current_line(other)
+select_version(0)
+assert(vim.api.nvim_get_current_line() == other)

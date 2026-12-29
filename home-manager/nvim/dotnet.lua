@@ -1048,19 +1048,28 @@ local function get_package_versions_sync(package_base, package_name)
 	return versions
 end
 
--- Limit the search to the first reference on this line. XML forbids a literal
--- '<' in an attribute value, but '>' is common in MSBuild conditions.
-local package_reference = "<PackageReference%s[^<]*"
-local inline_version = '%sVersion="([^"]+)"'
-
----@param version NuGetVersion
----@return nil
-local function update_package_version(version)
-	local line = vim.api.nvim_get_current_line()
-	local new_line = line:gsub(package_reference, function(reference)
-		return reference:gsub(inline_version, string.format(' Version="%s"', nuGetVersionToString(version)), 1)
-	end, 1)
-	vim.api.nvim_set_current_line(new_line)
+-- Walk the first PackageReference's attributes in order. A quoted value can
+-- itself contain '>' or text like Version="...", so consume each value whole.
+---@param line string
+---@return string? package_name
+---@return {value: string, start_col: integer, end_col: integer}? version
+local function package_reference(line)
+	local pos = line:match("<PackageReference()%s")
+	local package_name, version
+	while pos do
+		local key, _, start, value, next_pos = line:match([[^%s+([%w_:.-]+)%s*=%s*(["'])()([^<]-)%2()]], pos)
+		if not key then
+			break
+		end
+		if key == "Include" or key == "Update" then
+			package_name = value
+		elseif key == "Version" and value ~= "" then
+			-- nvim_buf_set_text uses zero-based byte offsets with an exclusive end.
+			version = { value = value, start_col = start - 1, end_col = start - 1 + #value }
+		end
+		pos = next_pos
+	end
+	return package_name, version
 end
 
 -- A map from package to { packageWeDependOn: version }.
@@ -1154,20 +1163,21 @@ vim.api.nvim_create_autocmd("FileType", {
 	pattern = { "fsharp_project", "csharp_project", "xml" },
 	callback = function()
 		function UpdateNuGetVersion()
-			local reference = vim.api.nvim_get_current_line():match(package_reference) or ""
-			local package_name = reference:match('%sInclude="([^"]+)"') or reference:match('%sUpdate="([^"]+)"')
+			local buffer = vim.api.nvim_get_current_buf()
+			local row = vim.api.nvim_win_get_cursor(0)[1] - 1
+			local line = vim.api.nvim_get_current_line()
+			local package_name, version = package_reference(line)
 
-			if not package_name then
+			if not package_name or package_name == "" then
 				print("No package reference found on the current line")
 				return
 			end
 
-			local version = reference:match(inline_version)
 			if not version then
 				print("No inline Version to update. Check Directory.Packages.props for centrally managed versions.")
 				return
 			end
-			local resolved = resolve_project_version(version)
+			local resolved = resolve_project_version(version.value)
 			local current_version = resolved and parse_version(resolved)
 
 			local endpoints = get_nuget_endpoints_sync()
@@ -1176,6 +1186,18 @@ vim.api.nvim_create_autocmd("FileType", {
 			if #package_versions == 0 then
 				print("No versions found for the package")
 				return
+			end
+
+			local function update_package_version(selected)
+				if
+					not vim.api.nvim_buf_is_loaded(buffer)
+					or vim.api.nvim_buf_get_lines(buffer, row, row + 1, false)[1] ~= line
+				then
+					print("Package reference changed. Please select the version again.")
+					return
+				end
+				local replacement = nuGetVersionToString(selected)
+				vim.api.nvim_buf_set_text(buffer, row, version.start_col, row, version.end_col, { replacement })
 			end
 
 			local pickers = require("telescope.pickers")
@@ -1243,7 +1265,9 @@ vim.api.nvim_create_autocmd("FileType", {
 						mapping("i", "<CR>", function(prompt_bufnr)
 							local selection = require("telescope.actions.state").get_selected_entry()
 							require("telescope.actions").close(prompt_bufnr)
-							update_package_version(selection.value)
+							if selection then
+								update_package_version(selection.value)
+							end
 						end)
 						return true
 					end,
