@@ -81,6 +81,28 @@
         ];
       }
       {
+        # The cutoff may have cleared before Loki's very first scrape.
+        interval = "1m";
+        input_series = [
+          {
+            series = ''process_start_time_seconds{job="loki",instance="local"}'';
+            values = "0+0x16";
+          }
+          {
+            series = ''loki_ingester_wal_disk_full_failures_total{job="loki",instance="local"}'';
+            values = "1+0x16";
+          }
+          {
+            series = ''loki_ingester_wal_disk_usage_percent{job="loki",instance="local"}'';
+            values = "0.985+0x16";
+          }
+        ];
+        alert_rule_test = [
+          (firing "LokiWalDiskFull" "5m")
+          (alerts "LokiWalDiskFull" "16m" [])
+        ];
+      }
+      {
         interval = "1m";
         input_series =
           map (job: {
@@ -133,6 +155,6 @@ in
         --replace-fail "${host.config.users.users.patrick.home}/" "$HOME/" \
         --replace-fail "${pkgs.grafana-alloy}/bin/alloy run" "${pkgs.coreutils}/bin/true"
       bash alloy-start
-      ${pkgs.python3}/bin/python3 -I ${./agent-logs.py} ${logger}
+      ${pkgs.python3}/bin/python3 -I ${./agent-logs.py} ${logger} ${../darwin-modules/agent-log.py}
       mkdir "$out"
     ''

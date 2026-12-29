@@ -1,14 +1,20 @@
 """Exercise the deployed launchd command, including shutdown and failed rotation."""
+import io
 import os
 from pathlib import Path
+import runpy
 import signal
 import subprocess
 import sys
+import syslog
+from threading import Event, Thread
 import time
 import unittest
+from unittest.mock import patch
 
 
 logger = sys.argv.pop(1)
+drain = runpy.run_path(sys.argv.pop(1))["drain"]
 root = Path.home() / "Library/Logs/lgtm"
 
 
@@ -42,6 +48,36 @@ def run(name, script, *, terminate=False, drain_timeout=None):
 
 
 class AgentLogs(unittest.TestCase):
+    def test_stalled_system_logger(self):
+        # Even an unavailable log directory and a stuck diagnostic sink must
+        # not prevent the service from writing the rest of its output.
+        blocked = root / "broken"
+        blocked.parent.mkdir(parents=True, exist_ok=True)
+        blocked.touch()
+        entered, release = Event(), Event()
+
+        def stalled(*_):
+            entered.set()
+            release.wait(30)
+
+        pipe = io.BytesIO(b"private contents" * 20000)
+        with patch.object(syslog, "syslog", side_effect=stalled) as report:
+            reader = Thread(target=drain, args=(pipe, blocked), daemon=True)
+            reader.start()
+            try:
+                reader.join(5)
+                self.assertFalse(reader.is_alive())
+                self.assertTrue(entered.wait(5))
+                report.assert_called_once()
+                priority, message = report.call_args.args
+                self.assertEqual(priority, syslog.LOG_ERR)
+                self.assertIn("broken", message)
+                self.assertNotIn("private contents", message)
+                self.assertEqual(pipe.read(), b"")
+            finally:
+                release.set()
+                reader.join(5)
+
     def test_rotation_and_exit(self):
         # Force more rotations than the archive limit with one open writer.
         status = run("probe", "yes message | head -c 8388608; echo finished >&2; exit 7")

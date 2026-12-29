@@ -21,6 +21,18 @@
 
   yaml = (pkgs.formats.yaml {}).generate;
 
+  # A failure before the first scrape has no baseline for increase(). During
+  # the first 15 minutes of a process every failure it reports is recent.
+  recentFailures = job: counter: let
+    series = ''${counter}{job="${job}"}'';
+  in ''
+    sum(increase(${series}[15m])) > 0
+    or sum(
+      ${series}
+      and on(job, instance) ((time() - process_start_time_seconds{job="${job}"} >= 0) < 900)
+    ) > 0
+  '';
+
   settings = import ../shared-modules/observability-settings.nix {
     inherit lokiDir tempoDir mimirDir;
     # Alloy receives OTLP on the standard ports and forwards traces here.
@@ -322,22 +334,14 @@ in {
         rules = [
           {
             alert = "AlloyDroppedLogEntries";
-            # A drop before the first self-scrape has no baseline for increase().
-            # During a process's first 15 minutes every drop it reports is recent.
-            expr = ''
-              sum(increase(loki_write_dropped_entries_total{job="alloy"}[15m])) > 0
-              or sum(
-                loki_write_dropped_entries_total{job="alloy"}
-                and on(job, instance) ((time() - process_start_time_seconds{job="alloy"} >= 0) < 900)
-              ) > 0
-            '';
+            expr = recentFailures "alloy" "loki_write_dropped_entries_total";
             annotations.summary = "Alloy dropped log entries in the last 15 minutes.";
           }
           {
             alert = "LokiWalDiskFull";
             # The counter increments only when Loki starts blocking writes.
             expr = ''
-              sum(increase(loki_ingester_wal_disk_full_failures_total{job="loki"}[15m])) > 0
+              ${recentFailures "loki" "loki_ingester_wal_disk_full_failures_total"}
               or max(loki_ingester_wal_disk_usage_percent{job="loki"}) >= ${toString settings.loki.ingester.wal.disk_full_threshold}
             '';
             annotations.summary = "Loki is at its WAL disk cutoff or blocked writes in the last 15 minutes.";
