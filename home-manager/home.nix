@@ -268,13 +268,12 @@
       pkgs.yaml-language-server
       pkgs.netcoredbg
       pkgs.nil
-      pkgs.fsautocomplete
+      (import ./fsautocomplete.nix {inherit pkgs;}).package
       pkgs.wget
       pkgs.yt-dlp
       pkgs.lldb
       pkgs.hledger
       pkgs.hledger-web
-      pkgs.dotnet-sdk_8
       pkgs.elan
       pkgs.asciinema
       pkgs.git-lfs
