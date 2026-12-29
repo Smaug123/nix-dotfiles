@@ -74,7 +74,9 @@ end
 
 local other = '<PackageReference Include="Other" Version="2.0.0" />'
 for i, version in ipairs({ "1.0.2", "$(A)", "$(B)", "$(Missing)", "$(Cycle)" }) do
-	local reference = ('<PackageReference Include="Test%d" Version="%%s" />'):format(i)
+	local reference = ([[<PackageReference Include="Test%d" Condition="'$(TargetFrameworkVersion)' >= '8.0'" Version="%%s" />]]):format(
+		i
+	)
 	vim.api.nvim_buf_set_lines(0, 0, -1, true, {
 		reference:format(version) .. other,
 		"<A>1.0.2</A>",

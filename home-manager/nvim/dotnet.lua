@@ -1048,7 +1048,9 @@ local function get_package_versions_sync(package_base, package_name)
 	return versions
 end
 
-local package_reference = "<PackageReference%s[^>]*"
+-- Limit the search to the first reference on this line. XML forbids a literal
+-- '<' in an attribute value, but '>' is common in MSBuild conditions.
+local package_reference = "<PackageReference%s[^<]*"
 local inline_version = '%sVersion="([^"]+)"'
 
 ---@param version NuGetVersion
