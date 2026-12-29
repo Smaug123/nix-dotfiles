@@ -72,10 +72,11 @@ def waiter():
 
     def wait_for_lock(fd, operation):
         try:
-            return flock(fd, operation | fcntl.LOCK_NB)
-        except BlockingIOError:
-            print("waiting", file=sys.__stdout__, flush=True)
             return flock(fd, operation)
+        except BlockingIOError:
+            fcntl.flock = flock
+            print("waiting", file=sys.__stdout__, flush=True)
+            raise
 
     def unexpected_request():
         raise AssertionError("waiter tried to refresh a second time")
@@ -147,6 +148,35 @@ class TokenFileTest(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(tok.stat().st_mode), 0o600)
         self.assertEqual(json.loads(tok.read_bytes())["refresh_token"], SECRETS["new_refresh"])
 
+    def test_authorization_cannot_gain_lifetime_waiting_for_lock(self):
+        before = tok.read_bytes()
+        flock = fcntl.flock
+        with patch("datetime.datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime.now()
+
+            def delayed_lock(fd, operation):
+                flock(fd, operation)
+                clock.now.return_value += timedelta(hours=2)
+
+            with patch.object(fcntl, "flock", delayed_lock), patch("builtins.input", return_value="code"):
+                self.assertEqual(invoke(args=["--authorize"])[0], 1)
+        self.assertEqual(tok.read_bytes(), before)
+
+    def test_stalled_lock(self):
+        before = tok.read_bytes()
+        with patch("time.monotonic", return_value=0) as now, patch("time.sleep"):
+            def busy(fd, operation):
+                self.assertTrue(operation & fcntl.LOCK_NB)
+                now.return_value += 60
+                self.assertLessEqual(now.return_value, 120)
+                raise BlockingIOError()
+
+            with patch.object(fcntl, "flock", busy):
+                code, _, err = invoke()
+        self.assertEqual(code, 1)
+        self.assertIn("Timed out", err)
+        self.assertEqual(tok.read_bytes(), before)
+
     def test_refresh_rejected(self):
         code, _, err = invoke({"error": "invalid_grant", "error_description": "Bad Request"}, 400)
         self.assertEqual(code, 1)
@@ -217,8 +247,22 @@ class TokenFileTest(unittest.TestCase):
         self.assertEqual(self.child.returncode, 0)
         self.assertEqual(json.loads(tok.read_bytes())["refresh_token"], SECRETS["new_refresh"])
 
+    def test_terminated_writer(self):
+        before = tok.read_bytes()
+        result = subprocess.run([sys.executable, "-I", __file__, script, workdir, "terminate"],
+                                stdout=subprocess.PIPE, timeout=15)
+        self.assertEqual(result.returncode, -signal.SIGTERM)
+        self.assertEqual(result.stdout, b"")
+        self.assertEqual(tok.read_bytes(), before)
+        # A subsequent writer must recover without leaving a second copy of the credentials.
+        self.assertEqual(invoke()[:2], (0, SECRETS["new_access"] + "\n"))
+
 
 if sys.argv[3:] == ["waiter"]:
     waiter()
+elif sys.argv[3:] == ["terminate"]:
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    with patch.object(os, "replace", lambda *_: os.kill(os.getpid(), signal.SIGTERM)):
+        invoke()
 else:
     unittest.main(argv=[sys.argv[0]], verbosity=2)

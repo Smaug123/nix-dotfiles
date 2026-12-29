@@ -51,7 +51,6 @@ import hashlib
 import time
 import fcntl
 import os
-import tempfile
 from contextlib import contextmanager
 from datetime import timedelta, datetime
 from pathlib import Path
@@ -105,11 +104,25 @@ REAUTHORIZE = (f'python3 {Path(sys.argv[0]).resolve()} {path} '
 def token_lock():
     # Keep a stable lock file. Replacing the token changes its inode.
     fd = os.open(str(path) + '.lock', os.O_RDWR | os.O_CREAT, 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        yield
-    finally:
-        os.close(fd)
+    with os.fdopen(fd, 'rb') as lock:
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    sys.exit('Timed out waiting for token file lock.')
+                time.sleep(0.1)
+
+        # Only the holder of this lock can own its staging file. Recover the
+        # same name after a crash without sweeping unrelated temporary files.
+        pending = path.with_name(f'.{path.name}.mutt-oauth2-{os.fstat(fd).st_ino}.tmp')
+        pending.unlink(missing_ok=True)
+        try:
+            yield pending
+        finally:
+            pending.unlink(missing_ok=True)
 
 
 def read_tokenfile():
@@ -153,19 +166,16 @@ registrations = {
 }
 
 
-def writetokenfile():
+def writetokenfile(pending):
     '''Publish a complete private file, leaving the previous version intact on failure.'''
     try:
-        pending = tempfile.NamedTemporaryFile(mode='w', dir=path.parent, delete=False)
-        try:
-            with pending:
-                os.fchmod(pending.fileno(), 0o600)
-                json.dump(token, pending)
-                pending.flush()
-                os.fsync(pending.fileno())
-            os.replace(pending.name, path)
-        finally:
-            Path(pending.name).unlink(missing_ok=True)
+        fd = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, 'w') as output:
+            os.fchmod(fd, 0o600)
+            json.dump(token, output)
+            output.flush()
+            os.fsync(fd)
+        os.replace(pending, path)
     except OSError as err:
         sys.exit(f'Could not save token file: {err.strerror}')
 
@@ -206,8 +216,8 @@ def access_token_valid():
     return datetime.now(expiry.tzinfo) < expiry
 
 
-def update_tokens(r):
-    '''Takes a response dictionary, extracts tokens out of it, and updates token file.'''
+def token_changes(r):
+    '''Compute the absolute expiry when the response arrives, before waiting for a lock.'''
     if not isinstance(r.get('access_token'), str) or not r['access_token']:
         sys.exit('Invalid access token in response.')
     if 'refresh_token' in r and (not isinstance(r['refresh_token'], str) or not r['refresh_token']):
@@ -219,15 +229,13 @@ def update_tokens(r):
         expiry = datetime.now() + timedelta(seconds=lifetime)
     except (KeyError, ValueError, TypeError, OverflowError):
         sys.exit('Invalid expiry in token response.')
-    token['access_token'] = r['access_token']
-    token['access_token_expiration'] = expiry.isoformat()
+    changes = {'access_token': r['access_token'], 'access_token_expiration': expiry.isoformat()}
     if 'refresh_token' in r:
-        token['refresh_token'] = r['refresh_token']
-    writetokenfile()
-    if args.verbose:
-        log(f'NOTICE: Obtained new access token, expires {token["access_token_expiration"]}.')
+        changes['refresh_token'] = r['refresh_token']
+    return changes
 
 
+changes = None
 if args.authorize:
     p = baseparams.copy()
     p['scope'] = registration['scope']
@@ -368,6 +376,8 @@ if args.authorize:
         sys.exit(f'ERROR: Unknown OAuth2 flow "{token["authflow"]}. Delete token file and '
                  f'start over.')
 
+    changes = token_changes(response)
+
 
 def refresh():
     if args.verbose:
@@ -402,21 +412,26 @@ def refresh():
             log(response['error_description'])
         log(f'Perhaps refresh token invalid. Authorize again with: {REAUTHORIZE}')
         sys.exit(1)
-    update_tokens(response)
+    return token_changes(response)
 
 
 if args.authorize or not access_token_valid():
     # Leave cached reads and the interactive authorization prompts outside the lock.
-    with token_lock():
+    with token_lock() as pending:
         latest = read_tokenfile()
         if latest:
             if latest['registration'] != token['registration'] or latest['email'] != token['email']:
                 sys.exit('Token file changed accounts. Please retry.')
             token = latest
-        if args.authorize:
-            update_tokens(response)
-        elif not access_token_valid():
-            refresh()
+        if changes is None and not access_token_valid():
+            changes = refresh()
+        if changes is not None:
+            token.update(changes)
+            if not access_token_valid():
+                sys.exit('Access token expired while waiting for the token file lock.')
+            writetokenfile(pending)
+            if args.verbose:
+                log(f'NOTICE: Obtained new access token, expires {token["access_token_expiration"]}.')
 
 
 if not access_token_valid():
