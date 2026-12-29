@@ -179,6 +179,9 @@
           name = system;
           value =
             {
+              dotnet-test-debugger = import ./tests/dotnet-test-debugger.nix {
+                pkgs = import nixpkgs {inherit config system;};
+              };
               fmt-check = fmt-check system;
               format-json = let
                 pkgs = import nixpkgs {inherit config system;};
