@@ -139,6 +139,9 @@
   };
 
   programs.neovim = let
+    roslyn = pkgs.roslyn-ls.override {
+      dotnetCorePackages = import ./dotnet-core-packages.nix {inherit pkgs;};
+    };
     debugPyEnv = pkgs.python3.withPackages (ps: [ps.debugpy]);
     codelldb = pkgs.vscode-extensions.vadimcn.vscode-lldb;
     codelldbPath = "${codelldb}/share/vscode/extensions/vadimcn.vscode-lldb/adapter/codelldb";
@@ -149,6 +152,7 @@
     }";
   in {
     enable = true;
+    extraPackages = [roslyn];
     plugins = [
       {
         plugin = pkgs.vimPlugins.nvim-web-devicons;
