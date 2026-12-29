@@ -39,7 +39,7 @@
     smoke::launch_waybar ${home.xdg.configFile."waybar/config".source} \
       ${home.xdg.configFile."waybar/style.css".source} 0
     read_label() {
-      python3 ${waybar.src}/test/smoke/a11y.py --timeout 15 --showing "$1"
+      python3 ${waybar.src}/test/smoke/a11y.py --timeout 15 --showing "$@"
     }
     set_player() {
       gdbus call --session -d "org.mpris.MediaPlayer2.$1" -o "$path" \
@@ -55,6 +55,11 @@
     set_player spotify PlaybackStatus "<'Playing'>"
     read_label " Title only"
     set_player spotify PlaybackStatus "<'Paused'>"
+    set_player other PlaybackStatus "<'Playing'>"
+    read_label " Other player"
+    # A stopped player can stay on the bus and keep its last metadata.
+    set_player other PlaybackStatus "<'Stopped'>"
+    read_label --absent "" "Other player"
     set_player other PlaybackStatus "<'Playing'>"
     read_label " Other player"
     trap - EXIT

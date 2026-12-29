@@ -32,6 +32,18 @@
 
   config.programs.waybar = {
     enable = true;
+    # 0.16.0 leaves the last playing label visible when a player stops but stays on D-Bus.
+    # https://github.com/Alexays/Waybar/pull/5504
+    package = lib.mkIf (pkgs.waybar.version == "0.16.0") (pkgs.waybar.overrideAttrs (old: {
+      patches =
+        (old.patches or [])
+        ++ [
+          (pkgs.fetchpatch {
+            url = "https://github.com/Alexays/Waybar/commit/71bc7878fd66f6fadfda5ebe2d988f6948b9de9b.patch";
+            hash = "sha256-stdy+58YpCgZkgnhXrLMQEq/1YIaZpvF/foRIzmLpoE=";
+          })
+        ];
+    }));
     settings = {
       "bar-0" = {
         position = "bottom";
