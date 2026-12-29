@@ -106,8 +106,9 @@ REAUTHORIZE = (f'python3 {Path(sys.argv[0]).resolve()} {path} '
 lock_path = Path(str(path) + '.lock')
 
 
-def pending_path(inode):
-    return path.with_name(f'.{path.name}.mutt-oauth2-{inode}.tmp')
+def staging_paths(inode):
+    pending = path.with_name(f'.{path.name}.mutt-oauth2-{inode}.tmp')
+    return pending, pending.with_suffix('.retry')
 
 
 class UnsafeTokenFile(ValueError):
@@ -151,34 +152,45 @@ def update_id(previous, updated):
     return hashlib.sha256(json.dumps([previous, contents], sort_keys=True).encode()).hexdigest()
 
 
-def publish(pending):
+def publish(pending, updated):
     try:
-        # Also sync on recovery. The previous writer may have failed at fsync.
-        with pending.open('r+b') as output:
-            os.fsync(output.fileno())
+        fd = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, 'w') as output:
+            os.fchmod(fd, 0o600)
+            json.dump(updated, output)
+            output.flush()
+            os.fsync(fd)
         os.replace(pending, path)
     except OSError as err:
-        # Keep a complete staged grant for the next invocation.
-        sys.exit(f'Could not publish token file: {err.strerror}')
+        # Even close can report an error after writing a complete grant.
+        # Let the next lock holder verify the file before discarding it.
+        sys.exit(f'Could not save token file: {err.strerror}')
 
 
-def recover(pending, previous):
-    try:
-        if not stat.S_ISREG(pending.lstat().st_mode):
-            raise ValueError
-        staged = read_private(pending)
-        if ((not previous or same_account(previous, staged))
-                and staged.get('_update_id') == update_id(previous, staged)):
-            publish(pending)
-            return staged
-    except FileNotFoundError:
-        return previous
-    except ValueError:
-        pass
-    except OSError as err:
-        sys.exit(f'Could not read staged token file: {err.strerror}')
-    # A partial write or one for a superseded account/version cannot be replayed.
-    pending.unlink()
+def recover(pending, retry, previous):
+    # After failed writeback, re-syncing the same inode might only validate
+    # cached bytes. Rewrite to a fresh inode, retaining the source until the
+    # replacement succeeds. A second crash can leave either copy complete.
+    for source, destination in ((pending, retry), (retry, pending)):
+        try:
+            if not stat.S_ISREG(source.lstat().st_mode):
+                raise ValueError
+            staged = read_private(source)
+        except FileNotFoundError:
+            continue
+        except ValueError:
+            source.unlink()
+            continue
+        except OSError as err:
+            sys.exit(f'Could not read staged token file: {err.strerror}')
+        if ((previous and not same_account(previous, staged))
+                or staged.get('_update_id') != update_id(previous, staged)):
+            source.unlink()
+            continue
+        destination.unlink(missing_ok=True)
+        publish(destination, staged)
+        source.unlink()
+        return staged
     return previous
 
 
@@ -196,16 +208,25 @@ def token_lock():
                 if time.monotonic() >= deadline:
                     sys.exit('Timed out waiting for token file lock.')
                 time.sleep(0.1)
-        pending = pending_path(os.fstat(fd).st_ino)
-        yield pending, recover(pending, read_tokenfile())
+        pending, retry = staging_paths(os.fstat(fd).st_ino)
+        yield pending, recover(pending, retry, read_tokenfile())
 
 
 def initial_token():
     # Check for interrupted authorization even on a cache hit or a first
-    # grant. Normal cached reads stay lock-free.
-    if lock_path.exists() and pending_path(lock_path.stat().st_ino).exists():
-        with token_lock() as (_, saved):
-            return saved
+    # grant. Normal cached reads stay lock-free. Only ENOENT means missing.
+    try:
+        for candidate in staging_paths(lock_path.stat().st_ino):
+            try:
+                candidate.lstat()
+            except FileNotFoundError:
+                continue
+            with token_lock() as (_, saved):
+                return saved
+    except FileNotFoundError:
+        pass
+    except OSError as err:
+        sys.exit(f'Could not check for an interrupted token update: {err.strerror}')
     return read_tokenfile()
 
 
@@ -229,20 +250,6 @@ registrations = {
         'client_secret': client_secret,
     },
 }
-
-
-def writetokenfile(pending, previous, updated):
-    '''Leave the old file intact until the new version is complete.'''
-    updated['_update_id'] = update_id(previous, updated)
-    try:
-        fd = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, 'w') as output:
-            os.fchmod(fd, 0o600)
-            json.dump(updated, output)
-    except OSError as err:
-        pending.unlink(missing_ok=True)
-        sys.exit(f'Could not save token file: {err.strerror}')
-    publish(pending)
 
 
 if args.debug:
@@ -361,7 +368,8 @@ def exchange(account, authorization=None):
             return None
         check_response(response)
         updated = {**(previous or account), **token_changes(response)}
-        writetokenfile(pending, previous, updated)
+        updated['_update_id'] = update_id(previous, updated)
+        publish(pending, updated)
         if args.verbose:
             log(f'NOTICE: Obtained new access token, expires {updated["access_token_expiration"]}.')
         return updated

@@ -11,6 +11,7 @@
 
 """Exercise the PassCmd with synthetic credentials and a canned token endpoint."""
 import contextlib
+import errno
 import fcntl
 import io
 import json
@@ -239,7 +240,7 @@ class TokenFileTest(unittest.TestCase):
     def test_request_deadline(self):
         for phase in ("connect", "read", "authorize", "masked"):
             with self.subTest(phase=phase):
-                result = subprocess.run([sys.executable, "-I", __file__, script, workdir, phase],
+                result = subprocess.run([sys.executable, "-I", "-u", __file__, script, workdir, phase],
                                         capture_output=True, timeout=5)
                 self.assertEqual(result.returncode, -signal.SIGALRM, result.stderr)
                 self.assertEqual(result.stdout, b"")
@@ -279,6 +280,10 @@ class TokenFileTest(unittest.TestCase):
                     self.assertEqual(tok.read_bytes(), before)
                 self.assertEqual(code, 1)
 
+        # A short write may leave a fragment. Recovery must never publish it.
+        self.assertEqual(invoke({"error": "invalid_grant"}, 400)[0], 1)
+        self.assertEqual(tok.read_bytes(), before)
+
     def test_interrupted_publication(self):
         before = tok.read_bytes()
 
@@ -299,9 +304,46 @@ class TokenFileTest(unittest.TestCase):
         before = tok.read_bytes()
         with patch.object(os, "fsync", side_effect=OSError()):
             self.assertEqual(invoke()[0], 1)
+            pending, = directory.glob("*.tmp")
+            inode = pending.stat().st_ino
             self.assertEqual(invoke({"error": "invalid_grant"}, 400)[0], 1)
             self.assertEqual(tok.read_bytes(), before)
         self.assertEqual(invoke({"error": "invalid_grant"}, 400)[:2], (0, SECRETS["new_access"] + "\n"))
+        self.assertNotEqual(tok.stat().st_ino, inode, "published a file with a failed writeback")
+
+    def test_close_error_preserves_complete_update(self):
+        fdopen = os.fdopen
+
+        @contextlib.contextmanager
+        def delayed_error(fd, mode):
+            with fdopen(fd, mode) as stream:
+                yield stream
+            if mode == "w":
+                raise OSError(errno.EIO, "close failed")
+
+        with patch.object(os, "fdopen", delayed_error):
+            self.assertEqual(invoke()[0], 1)
+        self.assertEqual(json.loads(tok.read_bytes()), self.saved)
+        self.assertEqual(invoke({"error": "invalid_grant"}, 400)[:2], (0, SECRETS["new_access"] + "\n"))
+
+    def test_sync_writing_descriptor(self):
+        fdopen, fsync = os.fdopen, os.fsync
+        writers = []
+
+        def opened(fd, mode):
+            stream = fdopen(fd, mode)
+            if mode == "w":
+                writers.append(stream)
+            return stream
+
+        def sync(fd):
+            self.assertFalse(writers[-1].closed)
+            self.assertEqual(fd, writers[-1].fileno())
+            fsync(fd)
+
+        with patch.object(os, "fdopen", opened), patch.object(os, "fsync", side_effect=sync) as synced:
+            self.assertEqual(invoke()[0], 0)
+            synced.assert_called_once()
 
     def test_concurrent_refresh(self):
         def start_waiter():
@@ -335,6 +377,21 @@ class TokenFileTest(unittest.TestCase):
         self.assertEqual(invoke({"error": "invalid_grant"}, 400)[:2], (0, SECRETS["new_access"] + "\n"))
         self.assertEqual(json.loads(tok.read_bytes())["refresh_token"], SECRETS["new_refresh"])
 
+    def test_interrupted_recovery(self):
+        # A second interruption can leave either copy as the only complete one.
+        for damaged in ("original", "rewrite"):
+            with self.subTest(damaged=damaged):
+                tok.write_text(json.dumps(self.saved))
+                pending = self.terminate_writer()
+                self.terminate_writer()
+                rewrite, = directory.glob("*.retry")
+                self.assertEqual(json.loads(pending.read_bytes()), json.loads(rewrite.read_bytes()))
+                (pending if damaged == "original" else rewrite).write_bytes(b"{")
+                result = invoke({"error": "invalid_grant"}, 400)
+                self.assertEqual(result[:2], (0, SECRETS["new_access"] + "\n"))
+                self.assertFalse(pending.exists())
+                self.assertFalse(rewrite.exists())
+
     def test_read_failure_preserves_staged_grant(self):
         pending = self.terminate_writer()
         original = Path.open
@@ -362,6 +419,17 @@ class TokenFileTest(unittest.TestCase):
         with patch("builtins.input", return_value="code"), \
                 patch.object(os, "replace", side_effect=InterruptedError()):
             self.assertEqual(invoke(args=["--authorize"])[0], 1)
+        pending, = directory.glob("*.tmp")
+        for method, name in (("stat", "tok.json.lock"), ("lstat", pending.name)):
+            original = getattr(Path, method)
+            def unavailable(path, *args, **kwargs):
+                if path.name == name:
+                    raise OSError(errno.EIO, "stat failed")
+                return original(path, *args, **kwargs)
+
+            with self.subTest(name=name), patch.object(Path, method, unavailable):
+                self.assertEqual(invoke({})[0], 1)
+                self.assertEqual(json.loads(tok.read_bytes()), self.saved)
         self.assertEqual(invoke({})[:2], (0, SECRETS["new_access"] + "\n"))
 
     def test_recover_expired_access_token(self):
@@ -409,13 +477,17 @@ def slow_endpoint(phase):
                 time.sleep(0.02)
             return super().read()
 
-    def endpoint(url, params):
+    def endpoint(url, data, timeout):
         if phase == "connect":
             time.sleep(0.8)
         return SlowResponse(json.dumps(SUCCESS).encode())
 
-    with patch.object(signal, "alarm", alarm), patch("builtins.input", return_value="code"):
-        invoke(endpoint, args=["--authorize"] if phase == "authorize" else [])
+    # SIGALRM discards in-memory buffers. Leave stdout connected to the parent.
+    args = ["--authorize"] if phase == "authorize" else []
+    with patch.object(signal, "alarm", alarm), patch("builtins.input", return_value="code"), \
+            patch.object(urllib.request, "urlopen", endpoint), \
+            patch.object(sys, "argv", [script, str(tok), *args]):
+        runpy.run_path(script, run_name="__main__")
 
 
 if sys.argv[3:] == ["waiter"]:
