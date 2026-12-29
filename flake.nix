@@ -198,8 +198,30 @@
                 pkgs = import nixpkgs {inherit config system;};
               };
               mutt-oauth2 = mutt-oauth2 system;
+              nuget-picker = let
+                pkgs = import nixpkgs {inherit config system;};
+              in
+                pkgs.runCommand "nuget-picker-test" {} ''
+                  export HOME=$TMPDIR
+                  ${pkgs.neovim-unwrapped}/bin/nvim --headless -u NONE -i NONE -l ${./tests/nuget-picker.lua} ${./home-manager/nvim/dotnet.lua}
+                  mkdir "$out"
+                '';
               rider-inject-layer = rider-inject-layer system;
               user-groups-exist = user-groups-exist system;
+              venv-discovery = let
+                pkgs = import nixpkgs {inherit config system;};
+                home = import ./home-manager/home.nix {inherit pkgs;};
+                selector =
+                  pkgs.lib.findFirst (p: (p.plugin.pname or "") == "venv-selector.nvim")
+                  (throw "venv-selector.nvim missing")
+                  home.programs.neovim.plugins;
+              in
+                pkgs.runCommand "venv-discovery-test" {nativeBuildInputs = [pkgs.neovim-unwrapped pkgs.fd pkgs.python3];} ''
+                  export HOME=$TMPDIR
+                  nvim --headless -u NONE -i NONE -l ${./tests/venv-discovery.lua} \
+                    ${selector.plugin} ${./home-manager/nvim/venv-selector.lua}
+                  mkdir "$out"
+                '';
             }
             // nixpkgs.lib.optionalAttrs (system == "aarch64-darwin") {
               whisper =

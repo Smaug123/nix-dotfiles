@@ -72,7 +72,8 @@ end
 -- * context, the result of `create_floating_window`
 -- * on_line, a function which takes "the string written", (true if stdout else false), and the context table; should return nothing. We'll call that on every line of stdout and stderr.
 -- * on_complete, takes `context`, `code` (exit code) and `signal` ("documented" with neovim's uv.spawn, hah)
-local function run_external(exe, args, description, context, on_line, on_complete)
+-- * cwd, optional working directory for the subprocess
+local function run_external(exe, args, description, context, on_line, on_complete, cwd)
 	local handle
 	local stdout = vim.uv.new_pipe(false)
 	local stderr = vim.uv.new_pipe(false)
@@ -80,6 +81,7 @@ local function run_external(exe, args, description, context, on_line, on_complet
 		exe,
 		{
 			args = args,
+			cwd = cwd,
 			stdio = { nil, stdout, stderr },
 		},
 		vim.schedule_wrap(function(code, signal)
