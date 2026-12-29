@@ -175,6 +175,10 @@
           value =
             {
               fmt-check = fmt-check system;
+              fsautocomplete =
+                (import ./home-manager/fsautocomplete.nix {
+                  pkgs = import nixpkgs {inherit config system;};
+                }).smokeTest;
               mutt-oauth2 = mutt-oauth2 system;
               rider-inject-layer = rider-inject-layer system;
               user-groups-exist = user-groups-exist system;

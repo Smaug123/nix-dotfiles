@@ -96,6 +96,7 @@ vim.lsp.config.nil_ls = {
 
 -- Enable all configured servers
 vim.lsp.enable("clangd")
+vim.lsp.enable("fsautocomplete")
 vim.lsp.enable("gopls")
 vim.lsp.enable("yamlls")
 vim.lsp.enable("jsonls")
