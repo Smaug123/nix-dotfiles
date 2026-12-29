@@ -17,9 +17,6 @@
     apple-silicon = {
       url = "github:tpwrules/nixos-apple-silicon";
     };
-    whisper = {
-      url = "github:Smaug123/whisper.cpp/nix";
-    };
   };
 
   outputs = inputs @ {
@@ -28,7 +25,6 @@
     nixpkgs,
     home-manager,
     apple-silicon,
-    whisper,
     ...
   }: let
     config = {
@@ -71,7 +67,6 @@
           {
             home-manager.useGlobalPkgs = true;
             home-manager.useUserPackages = true;
-            home-manager.extraSpecialArgs = {inherit whisper;};
             home-manager.users.patrick.imports = [./home-manager/darwin.nix ./home-manager/home.nix];
           }
         ];
@@ -183,6 +178,12 @@
               mutt-oauth2 = mutt-oauth2 system;
               rider-inject-layer = rider-inject-layer system;
               user-groups-exist = user-groups-exist system;
+            }
+            // nixpkgs.lib.optionalAttrs (system == "aarch64-darwin") {
+              whisper =
+                (import ./home-manager/whisper.nix {
+                  pkgs = self.darwinConfigurations.patrick.pkgs;
+                }).smokeTest;
             }
             // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
               capybara-vm = import ./tests/capybara-vm.nix {
