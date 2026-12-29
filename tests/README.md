@@ -11,6 +11,14 @@ The check generates one second of silence, runs `normalize.sh`, verifies the
 result names the pinned large-v3 model and contains a transcription array.
 The first build needs the same 3.1 GB model as the Darwin home configuration.
 
+## Grafana secrets
+
+Run the shared startup check on Darwin or Linux with `nix flake check`.
+It uses a temporary directory, interrupts generation of each secret, and
+simulates a second startup winning the race to create the files. It checks
+permissions and verifies that retries preserve the completed secrets.
+The check runs without a VM or access to the host's Grafana data.
+
 ## Capybara VM
 
 Run capybara's VM check on an x86_64 Linux machine with KVM:

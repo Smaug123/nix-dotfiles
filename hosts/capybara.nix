@@ -3,9 +3,9 @@
   pkgs,
   ...
 }: let
-  grafanaSecretsDir = "/var/lib/grafana/secrets";
-  grafanaAdminPasswordFile = "${grafanaSecretsDir}/admin-password";
-  grafanaSecretKeyFile = "${grafanaSecretsDir}/secret-key";
+  grafanaSecrets = pkgs.callPackage ../shared-modules/grafana-secrets.nix {
+    dir = "/var/lib/grafana/secrets";
+  };
   observability = import ../shared-modules/observability-settings.nix {
     lokiDir = "/var/lib/loki";
     tempoDir = "/var/lib/tempo";
@@ -160,8 +160,8 @@ in {
       };
       security = {
         admin_user = "admin";
-        admin_password = "$__file{${grafanaAdminPasswordFile}}";
-        secret_key = "$__file{${grafanaSecretKeyFile}}";
+        admin_password = "$__file{${grafanaSecrets.adminPasswordFile}}";
+        secret_key = "$__file{${grafanaSecrets.secretKeyFile}}";
       };
       analytics.reporting_enabled = false;
       "auth.anonymous".enabled = false;
@@ -192,26 +192,9 @@ in {
     };
   };
 
-  systemd.services.grafana.preStart = lib.mkBefore ''
-    ${pkgs.coreutils}/bin/mkdir -p ${grafanaSecretsDir}
-    ${pkgs.coreutils}/bin/chmod 0700 ${grafanaSecretsDir}
-
-    if [[ ! -e ${grafanaAdminPasswordFile} ]]; then
-      ${pkgs.openssl}/bin/openssl rand -hex 32 | ${pkgs.coreutils}/bin/tr -d '\n' > ${grafanaAdminPasswordFile}
-    fi
-
-    if [[ ! -e ${grafanaSecretKeyFile} ]]; then
-      ${pkgs.openssl}/bin/openssl rand -hex 32 | ${pkgs.coreutils}/bin/tr -d '\n' > ${grafanaSecretKeyFile}
-    fi
-
-    if [[ "$(${pkgs.coreutils}/bin/id -u)" = 0 ]]; then
-      ${pkgs.coreutils}/bin/chown -R grafana:grafana ${grafanaSecretsDir}
-    fi
-
-    ${pkgs.coreutils}/bin/chmod 0400 ${grafanaAdminPasswordFile} ${grafanaSecretKeyFile}
-  '';
+  systemd.services.grafana.preStart = lib.mkBefore grafanaSecrets.setup;
 
   systemd.tmpfiles.rules = [
-    "d ${grafanaSecretsDir} 0700 grafana grafana -"
+    "d ${grafanaSecrets.dir} 0700 grafana grafana -"
   ];
 }
