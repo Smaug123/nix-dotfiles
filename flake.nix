@@ -188,6 +188,14 @@
                 pkgs = import nixpkgs {inherit config system;};
               };
               mutt-oauth2 = mutt-oauth2 system;
+              nuget-picker = let
+                pkgs = import nixpkgs {inherit config system;};
+              in
+                pkgs.runCommand "nuget-picker-test" {} ''
+                  export HOME=$TMPDIR
+                  ${pkgs.neovim-unwrapped}/bin/nvim --headless -u NONE -i NONE -l ${./tests/nuget-picker.lua} ${./home-manager/nvim/dotnet.lua}
+                  mkdir "$out"
+                '';
               rider-inject-layer = rider-inject-layer system;
               user-groups-exist = user-groups-exist system;
               venv-discovery = let
