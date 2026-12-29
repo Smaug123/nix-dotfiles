@@ -183,6 +183,16 @@
                 pkgs = import nixpkgs {inherit config system;};
               };
               fmt-check = fmt-check system;
+              format-json = let
+                pkgs = import nixpkgs {inherit config system;};
+                home = import ./home-manager/home.nix {inherit pkgs;};
+                init = pkgs.writeText "init.lua" home.programs.neovim.initLua;
+              in
+                pkgs.runCommand "format-json-test" {nativeBuildInputs = [pkgs.neovim-unwrapped pkgs.python3];} ''
+                  export HOME=$TMPDIR
+                  nvim --headless -u NONE -i NONE -l ${./tests/format-json.lua} ${init}
+                  mkdir "$out"
+                '';
               fsautocomplete =
                 (import ./home-manager/fsautocomplete.nix {
                   pkgs = import nixpkgs {inherit config system;};

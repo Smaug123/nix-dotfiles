@@ -137,7 +137,46 @@ function RemoveCarriageReturn()
 end
 
 function FormatJson()
-	vim.cmd("%!python -m json.tool")
+	local lines = vim.api.nvim_buf_get_lines(0, 0, -1, true)
+	local result = vim.system({ "_PYTHON_", "-I", "-X", "utf8", "-m", "json.tool" }, {
+		stdin = table.concat(lines, "\n"),
+		text = true,
+		env = { NO_COLOR = "1" },
+	}):wait()
+	if result.code ~= 0 or result.signal ~= 0 or result.stdout == "" then
+		vim.notify("JSON formatting failed: " .. vim.trim(result.stderr), vim.log.levels.ERROR)
+		return
+	end
+
+	local formatted = vim.split(result.stdout, "\n", { trimempty = true })
+	if vim.deep_equal(lines, formatted) then
+		return
+	end
+	local view = vim.fn.winsaveview()
+	local previous = vim.fn.getpos("''")
+	-- Resize at the end so folds on surviving lines stay put. Collapse excess
+	-- lines in bulk (Tree-sitter sees every joined newline), then join just
+	-- the last boundary to bring jumps back inside the buffer without losing
+	-- the last insert position on the new final line.
+	if #formatted < #lines then
+		if #lines > #formatted + 1 then
+			vim.api.nvim_buf_set_lines(0, #formatted, -1, true, { "" })
+		end
+		vim.cmd.join({ range = { #formatted, #formatted + 1 }, bang = true, mods = { keepjumps = true, silent = true } })
+	elseif #formatted > #lines then
+		vim.api.nvim_buf_set_lines(0, -1, -1, true, vim.list_slice(formatted, #lines + 1))
+	end
+	-- Keep the remaining marks and jumps without sending the language server
+	-- one notification per line.
+	vim._with({ lockmarks = true }, function()
+		vim.api.nvim_buf_set_lines(0, 0, -1, true, formatted)
+	end)
+	vim.fn.winrestview(view)
+	if previous[2] > 0 and previous[2] <= #formatted then
+		vim.fn.setpos("''", previous)
+	end
+	vim.api.nvim_buf_set_mark(0, "[", 1, 0, {})
+	vim.api.nvim_buf_set_mark(0, "]", #formatted, 0, {})
 end
 
 function ChangeToCurrentDirectory()
