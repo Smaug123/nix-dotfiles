@@ -179,6 +179,9 @@
                 (import ./home-manager/fsautocomplete.nix {
                   pkgs = import nixpkgs {inherit config system;};
                 }).smokeTest;
+              grafana-secrets = import ./tests/grafana-secrets.nix {
+                pkgs = import nixpkgs {inherit config system;};
+              };
               mutt-oauth2 = mutt-oauth2 system;
               rider-inject-layer = rider-inject-layer system;
               user-groups-exist = user-groups-exist system;

@@ -12,9 +12,9 @@
   mimirDir = "${stateDir}/Mimir";
   alloyDir = "${stateDir}/Alloy";
   grafanaDir = "${stateDir}/Grafana";
-  grafanaSecretsDir = "${grafanaDir}/secrets";
-  grafanaAdminPasswordFile = "${grafanaSecretsDir}/admin-password";
-  grafanaSecretKeyFile = "${grafanaSecretsDir}/secret-key";
+  grafanaSecrets = pkgs.callPackage ../shared-modules/grafana-secrets.nix {
+    dir = "${grafanaDir}/secrets";
+  };
 
   # Where hosts/darwin.nix's periodic launchd jobs write their logs.
   jobLogDir = "${home}/Library/Logs/periodic-jobs";
@@ -183,8 +183,8 @@
 
     [security]
     admin_user     = admin
-    admin_password = $__file{${grafanaAdminPasswordFile}}
-    secret_key     = $__file{${grafanaSecretKeyFile}}
+    admin_password = $__file{${grafanaSecrets.adminPasswordFile}}
+    secret_key     = $__file{${grafanaSecrets.secretKeyFile}}
 
     [analytics]
     reporting_enabled = false
@@ -245,27 +245,6 @@
     cp ${datasourcesYaml} $out/datasources/lgtm.yaml
     cp ${dashboardProviderYaml} $out/dashboards/lgtm.yaml
   '';
-
-  # Creates the secret file named by $1, unless it already exists, with fresh random contents.
-  # The file appears fully written or not at all, and an existing secret is never replaced.
-  createSecret = pkgs.writeShellApplication {
-    name = "create-secret";
-    runtimeInputs = [pkgs.coreutils pkgs.openssl];
-    text = ''
-      target=$1
-      if [ -e "$target" ]; then
-        exit 0
-      fi
-      umask 077
-      tmp=$(mktemp "$(dirname -- "$target")/.new.XXXXXX")
-      trap 'rm -f -- "$tmp"' EXIT
-      openssl rand -hex 32 | tr -d '\n' > "$tmp"
-      chmod 400 "$tmp"
-      # link(2) fails rather than replace an existing file; a concurrent creator that loses the
-      # race keeps the winner's secret.
-      ln -T -- "$tmp" "$target" || [ -e "$target" ]
-    '';
-  };
 
   # Each agent prepares only the state it owns, then becomes its service.
   agent = {
@@ -337,12 +316,8 @@ in {
 
       grafana = agent {
         name = "grafana";
-        dirs = ["${grafanaDir}/data" "${grafanaDir}/logs" "${grafanaDir}/plugins" grafanaSecretsDir];
-        setup = ''
-          chmod 700 ${lib.escapeShellArg grafanaSecretsDir}
-          ${lib.getExe createSecret} ${lib.escapeShellArg grafanaAdminPasswordFile}
-          ${lib.getExe createSecret} ${lib.escapeShellArg grafanaSecretKeyFile}
-        '';
+        dirs = ["${grafanaDir}/data" "${grafanaDir}/logs" "${grafanaDir}/plugins"];
+        inherit (grafanaSecrets) setup;
         exec = "${pkgs.grafana}/bin/grafana server -homepath ${pkgs.grafana}/share/grafana -config ${grafanaIni}";
       };
     };
