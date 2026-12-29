@@ -41,10 +41,13 @@ end
 assert(vim.deep_equal(contents(), { "{", '    "name": "value"', "}" }))
 
 -- Keep marks on surviving lines when the buffer shrinks, grows or stays the same size.
-local changes = 0
+local changes, byte_changes = 0, 0
 vim.api.nvim_buf_attach(0, false, {
 	on_lines = function()
 		changes = changes + 1
+	end,
+	on_bytes = function()
+		byte_changes = byte_changes + 1
 	end,
 })
 for _, tail in ipairs({ { "2", "]" }, { "2]" }, { "2", "", "]" } }) do
@@ -59,8 +62,7 @@ for _, tail in ipairs({ { "2", "]" }, { "2]" }, { "2", "", "]" } }) do
 	local previous = vim.fn.getpos("''")
 	changes = 0
 	FormatJson()
-	-- A range join emits two notifications when the output is shorter.
-	assert(changes <= (#tail > 2 and 3 or 1), "expected bounded change notifications, got " .. changes)
+	assert(changes <= 4, "expected bounded change notifications, got " .. changes)
 	assert(vim.deep_equal(contents(), { "[", "    1,", "    2", "]" }))
 	for _, mark in ipairs(marks) do
 		assert(vim.deep_equal(vim.api.nvim_buf_get_mark(0, mark), { 2, 4 }), "moved mark " .. mark)
@@ -68,6 +70,26 @@ for _, tail in ipairs({ { "2", "]" }, { "2]" }, { "2", "", "]" } }) do
 	assert(vim.deep_equal(jumps, vim.fn.getjumplist()), "moved jump history")
 	assert(vim.deep_equal(previous, vim.fn.getpos("''")), "lost previous context")
 end
+
+-- Tree-sitter receives byte changes, while LSP clients receive line changes.
+local many = { "[" }
+for i = 1, 1000 do
+	many[#many + 1] = "{"
+	many[#many + 1] = i == 1000 and "}" or "},"
+end
+many[#many + 1] = "]"
+vim.api.nvim_buf_set_lines(0, 0, -1, true, many)
+changes, byte_changes = 0, 0
+FormatJson()
+assert(vim.api.nvim_buf_line_count(0) == 1002)
+assert(changes <= 4 and byte_changes <= 4, ("got %d line and %d byte changes"):format(changes, byte_changes))
+
+vim.api.nvim_buf_set_lines(0, 0, -1, true, { "[", "    1,", "    2,", "3,4]" })
+vim.cmd("2,3fold")
+FormatJson()
+assert(vim.api.nvim_buf_line_count(0) == 6)
+assert(vim.fn.foldclosed(2) == 2 and vim.fn.foldclosedend(2) == 3, "lost fold")
+vim.cmd("normal! zE")
 
 -- Positions on removed lines need normal editor adjustment, not lockmarks.
 vim.api.nvim_buf_set_lines(0, 0, -1, true, { "[", "1", "", "]" })

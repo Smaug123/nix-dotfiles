@@ -154,11 +154,17 @@ function FormatJson()
 	end
 	local view = vim.fn.winsaveview()
 	local previous = vim.fn.getpos("''")
-	-- When shrinking, join the excess lines onto the new final line first.
-	-- This moves marks and jumps back inside the buffer without clearing the
-	-- last insert position, which cannot be restored with setpos().
+	-- Resize at the end so folds on surviving lines stay put. Collapse excess
+	-- lines in bulk (Tree-sitter sees every joined newline), then join just
+	-- the last boundary to bring jumps back inside the buffer without losing
+	-- the last insert position on the new final line.
 	if #formatted < #lines then
-		vim.cmd.join({ range = { #formatted, #lines }, bang = true, mods = { keepjumps = true, silent = true } })
+		if #lines > #formatted + 1 then
+			vim.api.nvim_buf_set_lines(0, #formatted, -1, true, { "" })
+		end
+		vim.cmd.join({ range = { #formatted, #formatted + 1 }, bang = true, mods = { keepjumps = true, silent = true } })
+	elseif #formatted > #lines then
+		vim.api.nvim_buf_set_lines(0, -1, -1, true, vim.list_slice(formatted, #lines + 1))
 	end
 	-- Keep the remaining marks and jumps without sending the language server
 	-- one notification per line.
