@@ -37,3 +37,19 @@ for _, value in ipairs({ false, 0, vim.NIL, "café\nβ", { 1, true, vim.NIL }, {
 	assert(vim.deep_equal(contents(), formatted))
 end
 assert(vim.deep_equal(contents(), { "{", '    "name": "value"', "}" }))
+
+-- Keep marks on surviving lines when the buffer shrinks, grows or stays the same size.
+for _, tail in ipairs({ { "2", "]" }, { "2]" }, { "2", "", "]" } }) do
+	vim.api.nvim_buf_set_lines(0, 0, -1, true, vim.list_extend({ "[", "    1," }, tail))
+	vim.api.nvim_buf_set_mark(0, "a", 2, 4, {})
+	FormatJson()
+	assert(vim.deep_equal(contents(), { "[", "    1,", "    2", "]" }))
+	assert(vim.deep_equal(vim.api.nvim_buf_get_mark(0, "a"), { 2, 4 }))
+end
+
+vim.env.NO_COLOR = nil
+vim.env.FORCE_COLOR = "1"
+vim.env.PYTHON_COLORS = "0"
+vim.api.nvim_buf_set_lines(0, 0, -1, true, { '{"a":1}' })
+FormatJson()
+assert(vim.deep_equal(contents(), { "{", '    "a": 1', "}" }), "unexpected colour escapes")

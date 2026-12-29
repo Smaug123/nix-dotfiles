@@ -138,15 +138,24 @@ end
 
 function FormatJson()
 	local lines = vim.api.nvim_buf_get_lines(0, 0, -1, true)
-	local result = vim.system({ "_PYTHON_", "-I", "-m", "json.tool" }, { stdin = lines, text = true }):wait()
+	local result = vim.system({ "_PYTHON_", "-I", "-m", "json.tool" }, {
+		stdin = table.concat(lines, "\n"),
+		text = true,
+		env = { NO_COLOR = "1" },
+	}):wait()
 	if result.code ~= 0 or result.signal ~= 0 or result.stdout == "" then
 		vim.notify("JSON formatting failed: " .. vim.trim(result.stderr), vim.log.levels.ERROR)
 		return
 	end
 
 	local formatted = vim.split(result.stdout, "\n", { trimempty = true })
-	if not vim.deep_equal(lines, formatted) then
-		vim.api.nvim_buf_set_lines(0, 0, -1, true, formatted)
+	if vim.deep_equal(lines, formatted) then
+		return
+	end
+	-- Replace lines in place so that marks on surviving lines stay put.
+	assert(vim.fn.setline(1, formatted) == 0, "Could not write formatted JSON")
+	if #formatted < #lines then
+		vim.api.nvim_buf_set_lines(0, #formatted, -1, true, {})
 	end
 end
 
