@@ -47,12 +47,21 @@ vim.api.nvim_buf_attach(0, false, {
 })
 for _, tail in ipairs({ { "2", "]" }, { "2]" }, { "2", "", "]" } }) do
 	vim.api.nvim_buf_set_lines(0, 0, -1, true, vim.list_extend({ "[", "    1," }, tail))
-	vim.api.nvim_buf_set_mark(0, "a", 2, 4, {})
+	local marks = { "a", "A", "<", ">" }
+	for _, mark in ipairs(marks) do
+		vim.api.nvim_buf_set_mark(0, mark, 2, 4, {})
+	end
+	vim.api.nvim_win_set_cursor(0, { 2, 4 })
+	vim.cmd("normal! gg")
+	local jumps = vim.fn.getjumplist()
 	changes = 0
 	FormatJson()
 	assert(changes == 1, "expected one change notification, got " .. changes)
 	assert(vim.deep_equal(contents(), { "[", "    1,", "    2", "]" }))
-	assert(vim.deep_equal(vim.api.nvim_buf_get_mark(0, "a"), { 2, 4 }))
+	for _, mark in ipairs(marks) do
+		assert(vim.deep_equal(vim.api.nvim_buf_get_mark(0, mark), { 2, 4 }), "moved mark " .. mark)
+	end
+	assert(vim.deep_equal(jumps, vim.fn.getjumplist()), "moved jump history")
 end
 
 vim.env.NO_COLOR = nil
