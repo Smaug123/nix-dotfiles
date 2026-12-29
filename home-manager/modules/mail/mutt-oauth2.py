@@ -33,6 +33,7 @@
 # 2026-12-12: On authorisation errors, print a full working --authorize
 #   command.
 # 2026-12-29: Serialize refreshes and replace the token file atomically.
+# 2026-12-29: Recover staged grants and serialize bounded token exchanges.
 
 '''Mutt OAuth2 token management'''
 
@@ -51,6 +52,8 @@ import hashlib
 import time
 import fcntl
 import os
+import signal
+import stat
 from contextlib import contextmanager
 from datetime import timedelta, datetime
 from pathlib import Path
@@ -65,7 +68,7 @@ def log(*args, **kwargs):
 
 # Values that grant access to the account, and so must never reach stderr, which mbsync's
 # launchd job keeps in a log and ships to Loki.
-SECRET_KEYS = ('access_token', 'refresh_token', 'id_token', 'device_code')
+SECRET_KEYS = ('access_token', 'refresh_token', 'id_token', 'device_code', '_update_id')
 
 
 def redacted(d):
@@ -100,10 +103,89 @@ REAUTHORIZE = (f'python3 {Path(sys.argv[0]).resolve()} {path} '
                '--authorize --authflow localhostauthcode --verbose')
 
 
+lock_path = Path(str(path) + '.lock')
+
+
+def pending_path(inode):
+    return path.with_name(f'.{path.name}.mutt-oauth2-{inode}.tmp')
+
+
+class UnsafeTokenFile(ValueError):
+    pass
+
+
+def read_private(file):
+    with file.open('rb') as source:
+        info = os.fstat(source.fileno())
+        if stat.S_IMODE(info.st_mode) != 0o600 or info.st_uid != os.geteuid():
+            raise UnsafeTokenFile('Token file has unsafe owner or mode. Expected private 0600.')
+        saved = json.load(source)
+    fields = ('registration', 'authflow', 'email', 'access_token',
+              'access_token_expiration', 'refresh_token')
+    if not isinstance(saved, dict) or not all(isinstance(saved.get(k), str) for k in fields):
+        raise ValueError
+    if saved['access_token_expiration']:
+        datetime.fromisoformat(saved['access_token_expiration'])
+    return saved
+
+
+def read_tokenfile():
+    try:
+        return read_private(path)
+    except FileNotFoundError:
+        return {}
+    except (UnsafeTokenFile, OSError) as err:
+        sys.exit(str(err))
+    except ValueError:
+        sys.exit('Invalid token file. Restore a valid copy or move it aside and authorize again.')
+
+
+def same_account(a, b):
+    return a['registration'] == b['registration'] and a['email'] == b['email']
+
+
+def update_id(previous, updated):
+    # Bind the complete update to the exact prior version, including its own
+    # update ID. The checksum detects stale or torn writes, not malicious edits.
+    contents = {k: v for k, v in updated.items() if k != '_update_id'}
+    return hashlib.sha256(json.dumps([previous, contents], sort_keys=True).encode()).hexdigest()
+
+
+def publish(pending):
+    try:
+        # Also sync on recovery. The previous writer may have failed at fsync.
+        with pending.open('r+b') as output:
+            os.fsync(output.fileno())
+        os.replace(pending, path)
+    except OSError as err:
+        # Keep a complete staged grant for the next invocation.
+        sys.exit(f'Could not publish token file: {err.strerror}')
+
+
+def recover(pending, previous):
+    try:
+        if not stat.S_ISREG(pending.lstat().st_mode):
+            raise ValueError
+        staged = read_private(pending)
+        if ((not previous or same_account(previous, staged))
+                and staged.get('_update_id') == update_id(previous, staged)):
+            publish(pending)
+            return staged
+    except FileNotFoundError:
+        return previous
+    except ValueError:
+        pass
+    except OSError as err:
+        sys.exit(f'Could not read staged token file: {err.strerror}')
+    # A partial write or one for a superseded account/version cannot be replayed.
+    pending.unlink()
+    return previous
+
+
 @contextmanager
 def token_lock():
     # Keep a stable lock file. Replacing the token changes its inode.
-    fd = os.open(str(path) + '.lock', os.O_RDWR | os.O_CREAT, 0o600)
+    fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
     with os.fdopen(fd, 'rb') as lock:
         deadline = time.monotonic() + 30
         while True:
@@ -114,39 +196,22 @@ def token_lock():
                 if time.monotonic() >= deadline:
                     sys.exit('Timed out waiting for token file lock.')
                 time.sleep(0.1)
-
-        # Only the holder of this lock can own its staging file. Recover the
-        # same name after a crash without sweeping unrelated temporary files.
-        pending = path.with_name(f'.{path.name}.mutt-oauth2-{os.fstat(fd).st_ino}.tmp')
-        pending.unlink(missing_ok=True)
-        try:
-            yield pending
-        finally:
-            pending.unlink(missing_ok=True)
+        pending = pending_path(os.fstat(fd).st_ino)
+        yield pending, recover(pending, read_tokenfile())
 
 
-def read_tokenfile():
-    try:
-        with path.open('rb') as source:
-            if os.fstat(source.fileno()).st_mode & 0o777 != 0o600:
-                sys.exit('Token file has unsafe mode. Expected 0600.')
-            saved = json.load(source)
-        fields = ('registration', 'authflow', 'email', 'access_token',
-                  'access_token_expiration', 'refresh_token')
-        if not isinstance(saved, dict) or not all(isinstance(saved.get(k), str) for k in fields):
-            raise ValueError
-        if saved['access_token_expiration']:
-            datetime.fromisoformat(saved['access_token_expiration'])
-        return saved
-    except FileNotFoundError:
-        if args.authorize:
-            return {}
-        sys.exit(f'You must authorize at least once: {REAUTHORIZE}')
-    except ValueError:
-        sys.exit('Invalid token file. Restore a valid copy or move it aside and authorize again.')
+def initial_token():
+    # Check for interrupted authorization even on a cache hit or a first
+    # grant. Normal cached reads stay lock-free.
+    if lock_path.exists() and pending_path(lock_path.stat().st_ino).exists():
+        with token_lock() as (_, saved):
+            return saved
+    return read_tokenfile()
 
 
-token = read_tokenfile()
+token = initial_token()
+if not token and not args.authorize:
+    sys.exit(f'You must authorize at least once: {REAUTHORIZE}')
 client_id, client_secret = (Path(args.tokenfile).parent / "gmail-client-app.txt").read_text().strip().split('\n')
 
 registrations = {
@@ -166,18 +231,18 @@ registrations = {
 }
 
 
-def writetokenfile(pending):
-    '''Publish a complete private file, leaving the previous version intact on failure.'''
+def writetokenfile(pending, previous, updated):
+    '''Leave the old file intact until the new version is complete.'''
+    updated['_update_id'] = update_id(previous, updated)
     try:
         fd = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, 'w') as output:
             os.fchmod(fd, 0o600)
-            json.dump(token, output)
-            output.flush()
-            os.fsync(fd)
-        os.replace(pending, path)
+            json.dump(updated, output)
     except OSError as err:
+        pending.unlink(missing_ok=True)
         sys.exit(f'Could not save token file: {err.strerror}')
+    publish(pending)
 
 
 if args.debug:
@@ -207,7 +272,7 @@ if 'tenant' in registration:
     baseparams['tenant'] = registration['tenant']
 
 
-def access_token_valid():
+def access_token_valid(token):
     '''Returns True when stored access token exists and is still valid at this time.'''
     token_exp = token['access_token_expiration']
     if not token['access_token'] or not token_exp:
@@ -217,7 +282,7 @@ def access_token_valid():
 
 
 def token_changes(r):
-    '''Compute the absolute expiry when the response arrives, before waiting for a lock.'''
+    '''Compute the absolute expiry when the response arrives.'''
     if not isinstance(r.get('access_token'), str) or not r['access_token']:
         sys.exit('Invalid access token in response.')
     if 'refresh_token' in r and (not isinstance(r['refresh_token'], str) or not r['refresh_token']):
@@ -235,7 +300,73 @@ def token_changes(r):
     return changes
 
 
-changes = None
+def request(endpoint, params):
+    # A socket timeout cannot bound DNS or a trickling response. This is a
+    # single-use POSIX command. Let the kernel terminate it (and release flock)
+    # even inside a blocked resolver, before we start any file publication.
+    signal.signal(signal.SIGALRM, signal.SIG_DFL)
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})
+    signal.alarm(30)
+    try:
+        try:
+            stream = urllib.request.urlopen(endpoint, urllib.parse.urlencode(params).encode(), timeout=30)
+        except urllib.error.HTTPError as err:
+            stream = err  # OAuth can return e.g. authorization_pending with HTTP 400.
+        with stream:
+            response = json.load(stream)
+        if not isinstance(response, dict):
+            raise ValueError
+    except (TimeoutError, urllib.error.URLError):
+        sys.exit('Could not reach token endpoint.')
+    except ValueError:
+        sys.exit('Invalid response from token endpoint.')
+    finally:
+        signal.alarm(0)
+    if args.debug:
+        log('Response:', json.dumps(redacted(response)))
+    return response
+
+
+def check_response(response):
+    if 'error' in response:
+        log(response['error'])
+        if 'error_description' in response:
+            log(response['error_description'])
+        if not args.authorize:
+            log(f'Perhaps refresh token invalid. Authorize again with: {REAUTHORIZE}')
+        sys.exit(1)
+
+
+def exchange(account, authorization=None):
+    # Each request that can issue a grant owns the lock through publication.
+    # A pending device-code poll releases it before the next sleep.
+    with token_lock() as (pending, previous):
+        if previous and not same_account(previous, account):
+            sys.exit('Token file changed accounts. Please retry.')
+        if authorization is None:
+            if not previous:
+                sys.exit(f'You must authorize at least once: {REAUTHORIZE}')
+            if access_token_valid(previous):
+                return previous
+            if not previous['refresh_token']:
+                sys.exit(f'ERROR: No refresh token. Authorize with: {REAUTHORIZE}')
+            if args.verbose:
+                log('NOTICE: Refreshing expired access token.')
+            params = dict(baseparams, client_secret=registration['client_secret'],
+                          refresh_token=previous['refresh_token'], grant_type='refresh_token')
+        else:
+            params = authorization
+        response = request(registration['token_endpoint'], params)
+        if 'device_code' in params and response.get('error') == 'authorization_pending':
+            return None
+        check_response(response)
+        updated = {**(previous or account), **token_changes(response)}
+        writetokenfile(pending, previous, updated)
+        if args.verbose:
+            log(f'NOTICE: Obtained new access token, expires {updated["access_token_expiration"]}.')
+        return updated
+
+
 if args.authorize:
     p = baseparams.copy()
     p['scope'] = registration['scope']
@@ -308,36 +439,11 @@ if args.authorize:
                   'client_secret': registration['client_secret'],
                   'code_verifier': verifier})
         log('Exchanging the authorization code for an access token')
-        try:
-            response = urllib.request.urlopen(registration['token_endpoint'],
-                                              urllib.parse.urlencode(p).encode())
-        except urllib.error.HTTPError as err:
-            log(err.code, err.reason)
-            response = err
-        response = json.loads(response.read())
-        if args.debug:
-            log('Response:', json.dumps(redacted(response)))
-        if 'error' in response:
-            log(response['error'])
-            if 'error_description' in response:
-                log(response['error_description'])
-            sys.exit(1)
+        token = exchange(token, p)
 
     elif authflow == 'devicecode':
-        try:
-            response = urllib.request.urlopen(registration['devicecode_endpoint'],
-                                              urllib.parse.urlencode(p).encode())
-        except urllib.error.HTTPError as err:
-            log(err.code, err.reason)
-            response = err
-        response = json.loads(response.read())
-        if args.debug:
-            log('Response:', json.dumps(redacted(response)))
-        if 'error' in response:
-            log(response['error'])
-            if 'error_description' in response:
-                log(response['error_description'])
-            sys.exit(1)
+        response = request(registration['devicecode_endpoint'], p)
+        check_response(response)
         log(response['message'])
         del p['scope']
         p.update({'grant_type': 'urn:ietf:params:oauth:grant-type:device_code',
@@ -348,93 +454,20 @@ if args.authorize:
         while True:
             time.sleep(interval)
             log('.', end='', flush=True)
-            try:
-                response = urllib.request.urlopen(registration['token_endpoint'],
-                                                  urllib.parse.urlencode(p).encode())
-            except urllib.error.HTTPError as err:
-                # Not actually always an error, might just mean "keep trying..."
-                response = err
-            response = json.loads(response.read())
-            if args.debug:
-                log('Response:', json.dumps(redacted(response)))
-            if 'error' not in response:
+            updated = exchange(token, p)
+            if updated is not None:
+                token = updated
                 break
-            if response['error'] == 'authorization_declined':
-                log(' user declined authorization.')
-                sys.exit(1)
-            if response['error'] == 'expired_token':
-                log(' too much time has elapsed.')
-                sys.exit(1)
-            if response['error'] != 'authorization_pending':
-                log(response['error'])
-                if 'error_description' in response:
-                    log(response['error_description'])
-                sys.exit(1)
         log()
 
     else:
-        sys.exit(f'ERROR: Unknown OAuth2 flow "{token["authflow"]}. Delete token file and '
-                 f'start over.')
+        sys.exit(f'ERROR: Unknown OAuth2 flow "{authflow}". Delete token file and start over.')
 
-    changes = token_changes(response)
-
-
-def refresh():
-    if args.verbose:
-        log('NOTICE: Invalid or expired access token; using refresh token '
-            'to obtain new access token.')
-    if not token['refresh_token']:
-        sys.exit(f'ERROR: No refresh token. Authorize with: {REAUTHORIZE}')
-    p = baseparams.copy()
-    p.update({'client_secret': registration['client_secret'],
-              'refresh_token': token['refresh_token'],
-              'grant_type': 'refresh_token'})
-    try:
-        try:
-            stream = urllib.request.urlopen(registration['token_endpoint'],
-                                            urllib.parse.urlencode(p).encode(), timeout=30)
-        except urllib.error.HTTPError as err:
-            log(err.code, err.reason)
-            stream = err
-        with stream:
-            response = json.load(stream)
-        if not isinstance(response, dict):
-            raise ValueError
-    except (TimeoutError, urllib.error.URLError):
-        sys.exit('Could not reach token endpoint during refresh.')
-    except ValueError:
-        sys.exit('Invalid response from token endpoint during refresh.')
-    if args.debug:
-        log('Response:', json.dumps(redacted(response)))
-    if 'error' in response:
-        log(response['error'])
-        if 'error_description' in response:
-            log(response['error_description'])
-        log(f'Perhaps refresh token invalid. Authorize again with: {REAUTHORIZE}')
-        sys.exit(1)
-    return token_changes(response)
+elif not access_token_valid(token):
+    token = exchange(token)
 
 
-if args.authorize or not access_token_valid():
-    # Leave cached reads and the interactive authorization prompts outside the lock.
-    with token_lock() as pending:
-        latest = read_tokenfile()
-        if latest:
-            if latest['registration'] != token['registration'] or latest['email'] != token['email']:
-                sys.exit('Token file changed accounts. Please retry.')
-            token = latest
-        if changes is None and not access_token_valid():
-            changes = refresh()
-        if changes is not None:
-            token.update(changes)
-            if not access_token_valid():
-                sys.exit('Access token expired while waiting for the token file lock.')
-            writetokenfile(pending)
-            if args.verbose:
-                log(f'NOTICE: Obtained new access token, expires {token["access_token_expiration"]}.')
-
-
-if not access_token_valid():
+if not access_token_valid(token):
     sys.exit('ERROR: No valid access token. This should not be able to happen.')
 
 

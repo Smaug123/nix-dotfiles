@@ -22,6 +22,7 @@ import signal
 import stat
 import subprocess
 import sys
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -44,6 +45,8 @@ def invoke(response=SUCCESS, status=200, *, on_request=None, args=()):
             assert timeout and timeout > 0, "refresh holds the token lock during network I/O"
         if on_request:
             on_request()
+        if callable(response):
+            return response(url, urllib.parse.parse_qs(data.decode()))
         body = io.BytesIO(json.dumps(response).encode())
         if status != 200:
             raise urllib.error.HTTPError(url, status, "Bad Request", {}, body)
@@ -148,8 +151,8 @@ class TokenFileTest(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(tok.stat().st_mode), 0o600)
         self.assertEqual(json.loads(tok.read_bytes())["refresh_token"], SECRETS["new_refresh"])
 
-    def test_authorization_cannot_gain_lifetime_waiting_for_lock(self):
-        before = tok.read_bytes()
+    def test_authorization_lifetime_starts_after_lock_wait(self):
+        # No grant has been issued yet while the lock is busy.
         flock = fcntl.flock
         with patch("datetime.datetime", wraps=datetime) as clock:
             clock.now.return_value = datetime.now()
@@ -159,8 +162,58 @@ class TokenFileTest(unittest.TestCase):
                 clock.now.return_value += timedelta(hours=2)
 
             with patch.object(fcntl, "flock", delayed_lock), patch("builtins.input", return_value="code"):
-                self.assertEqual(invoke(args=["--authorize"])[0], 1)
-        self.assertEqual(tok.read_bytes(), before)
+                self.assertEqual(invoke(args=["--authorize"])[0], 0)
+            saved = json.loads(tok.read_bytes())
+            self.assertEqual(datetime.fromisoformat(saved["access_token_expiration"]),
+                             clock.now.return_value + timedelta(hours=1))
+
+    def assert_locked(self, expected):
+        with (directory / "tok.json.lock").open("a") as probe:
+            try:
+                fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                self.assertTrue(expected, "held lock across user interaction")
+            else:
+                self.assertFalse(expected, "grant issued without the lock")
+
+    def test_authorization_exchange_is_locked(self):
+        def prompt():
+            self.assert_locked(False)
+            return "code"
+
+        replace = os.replace
+
+        def publish(src, dst):
+            self.assert_locked(True)
+            replace(src, dst)
+
+        with patch("builtins.input", prompt), patch.object(os, "replace", publish):
+            result = invoke(args=["--authorize"], on_request=lambda: self.assert_locked(True))
+        self.assertEqual(result[:2], (0, SECRETS["new_access"] + "\n"))
+
+    def test_device_authorization_locks_only_each_poll(self):
+        replies = iter([{"device_code": "device", "interval": 1, "message": "sign in"},
+                        {"error": "authorization_pending"}, SUCCESS])
+
+        def endpoint(url, params):
+            self.assert_locked("grant_type" in params)
+            return io.BytesIO(json.dumps(next(replies)).encode())
+
+        with patch("time.sleep", side_effect=lambda _: self.assert_locked(False)) as sleep:
+            result = invoke(endpoint, args=["--authorize", "--authflow", "devicecode"])
+        self.assertEqual(sleep.call_count, 2)
+        self.assertEqual(result[:2], (0, SECRETS["new_access"] + "\n"))
+
+    def test_stalled_lock_prevents_authorization(self):
+        def busy(*_):
+            raise BlockingIOError()
+
+        with patch.object(fcntl, "flock", busy), patch("builtins.input", return_value="code"), \
+                patch("time.monotonic", side_effect=[0, 31]):
+            code, _, err = invoke(args=["--authorize"], on_request=lambda: self.fail("grant discarded"))
+        self.assertEqual(code, 1)
+        self.assertIn("Timed out", err)
+        self.assertEqual(json.loads(tok.read_bytes()), self.saved)
 
     def test_stalled_lock(self):
         before = tok.read_bytes()
@@ -182,6 +235,16 @@ class TokenFileTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("invalid_grant", err)
         self.assertEqual(json.loads(tok.read_bytes()), self.saved)
+
+    def test_request_deadline(self):
+        for phase in ("connect", "read", "authorize", "masked"):
+            with self.subTest(phase=phase):
+                result = subprocess.run([sys.executable, "-I", __file__, script, workdir, phase],
+                                        capture_output=True, timeout=5)
+                self.assertEqual(result.returncode, -signal.SIGALRM, result.stderr)
+                self.assertEqual(result.stdout, b"")
+                self.assertEqual(json.loads(tok.read_bytes()), self.saved)
+                self.assert_locked(False)
 
     def test_unsafe_mode(self):
         tok.chmod(0o644)
@@ -230,6 +293,15 @@ class TokenFileTest(unittest.TestCase):
         with patch.object(os, "replace", interrupt):
             self.assertEqual(invoke()[0], 1)
         self.assertEqual(tok.read_bytes(), before)
+        self.assertEqual(invoke({"error": "invalid_grant"}, 400)[:2], (0, SECRETS["new_access"] + "\n"))
+
+    def test_retry_fsync_before_publishing(self):
+        before = tok.read_bytes()
+        with patch.object(os, "fsync", side_effect=OSError()):
+            self.assertEqual(invoke()[0], 1)
+            self.assertEqual(invoke({"error": "invalid_grant"}, 400)[0], 1)
+            self.assertEqual(tok.read_bytes(), before)
+        self.assertEqual(invoke({"error": "invalid_grant"}, 400)[:2], (0, SECRETS["new_access"] + "\n"))
 
     def test_concurrent_refresh(self):
         def start_waiter():
@@ -247,22 +319,116 @@ class TokenFileTest(unittest.TestCase):
         self.assertEqual(self.child.returncode, 0)
         self.assertEqual(json.loads(tok.read_bytes())["refresh_token"], SECRETS["new_refresh"])
 
-    def test_terminated_writer(self):
+    def terminate_writer(self, mode="terminate"):
         before = tok.read_bytes()
-        result = subprocess.run([sys.executable, "-I", __file__, script, workdir, "terminate"],
+        result = subprocess.run([sys.executable, "-I", __file__, script, workdir, mode],
                                 stdout=subprocess.PIPE, timeout=15)
         self.assertEqual(result.returncode, -signal.SIGTERM)
         self.assertEqual(result.stdout, b"")
         self.assertEqual(tok.read_bytes(), before)
-        # A subsequent writer must recover without leaving a second copy of the credentials.
-        self.assertEqual(invoke()[:2], (0, SECRETS["new_access"] + "\n"))
+        pending, = directory.glob("*.tmp")
+        return pending
+
+    def test_terminated_writer(self):
+        self.terminate_writer()
+        # The provider invalidated the old refresh token before we crashed.
+        self.assertEqual(invoke({"error": "invalid_grant"}, 400)[:2], (0, SECRETS["new_access"] + "\n"))
+        self.assertEqual(json.loads(tok.read_bytes())["refresh_token"], SECRETS["new_refresh"])
+
+    def test_read_failure_preserves_staged_grant(self):
+        pending = self.terminate_writer()
+        original = Path.open
+
+        def unavailable(path, *args, **kwargs):
+            if path.name == pending.name:
+                raise PermissionError("temporarily unavailable")
+            return original(path, *args, **kwargs)
+
+        with patch.object(Path, "open", unavailable):
+            self.assertEqual(invoke({"error": "invalid_grant"}, 400)[0], 1)
+        self.assertEqual(invoke({"error": "invalid_grant"}, 400)[:2], (0, SECRETS["new_access"] + "\n"))
+
+    def test_interrupted_first_authorization(self):
+        tok.unlink()
+        with patch("builtins.input", side_effect=["google", "authcode", "a@example.com", "code"]), \
+                patch.object(os, "replace", side_effect=InterruptedError()):
+            self.assertEqual(invoke(args=["--authorize"])[0], 1)
+        self.assertFalse(tok.exists())
+        self.assertEqual(invoke({"error": "invalid_grant"}, 400)[:2], (0, SECRETS["new_access"] + "\n"))
+
+    def test_recover_authorization_before_cached_read(self):
+        self.saved["access_token_expiration"] = (datetime.now() + timedelta(hours=1)).isoformat()
+        tok.write_text(json.dumps(self.saved))
+        with patch("builtins.input", return_value="code"), \
+                patch.object(os, "replace", side_effect=InterruptedError()):
+            self.assertEqual(invoke(args=["--authorize"])[0], 1)
+        self.assertEqual(invoke({})[:2], (0, SECRETS["new_access"] + "\n"))
+
+    def test_recover_expired_access_token(self):
+        self.saved["access_token_expiration"] = (datetime.now() - timedelta(hours=3)).isoformat()
+        tok.write_text(json.dumps(self.saved))
+        self.terminate_writer("expired")
+
+        def endpoint(url, params):
+            self.assertEqual(params["refresh_token"], [SECRETS["new_refresh"]])
+            return io.BytesIO(json.dumps(SUCCESS).encode())
+
+        self.assertEqual(invoke(endpoint)[:2], (0, SECRETS["new_access"] + "\n"))
+
+    def test_recovery_requires_complete_matching_update(self):
+        pending = self.terminate_writer()
+        data = pending.read_bytes()
+        other = dict(self.saved, email="b@example.com")
+        newer = dict(self.saved, refresh_token="newer")
+        for current, candidate, mode in [
+                (other, data, 0o600), (newer, data, 0o600), (self.saved, data, 0o644),
+                (self.saved, data.replace(b"a@example", b"b@example"), 0o600),
+                (self.saved, data.replace(b"NEW-REFRESH", b"BAD-REFRESH"), 0o600),
+                *((self.saved, data[:i], 0o600) for i in range(len(data)))]:
+            tok.write_text(json.dumps(current))
+            pending.write_bytes(candidate)
+            pending.chmod(mode)
+            self.assertEqual(invoke({"error": "invalid_grant"}, 400)[0], 1)
+            self.assertEqual(json.loads(tok.read_bytes()), current)
+            self.assertFalse(pending.exists())
+
+
+def slow_endpoint(phase):
+    if phase == "masked":
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
+
+    # Compress the real OS deadline. Every individual read can make progress
+    # while the total response still exceeds the deadline.
+    def alarm(seconds):
+        assert seconds in (0, 30)
+        signal.setitimer(signal.ITIMER_REAL, seconds / 200)
+
+    class SlowResponse(io.BytesIO):
+        def read(self):
+            for _ in range(40):
+                time.sleep(0.02)
+            return super().read()
+
+    def endpoint(url, params):
+        if phase == "connect":
+            time.sleep(0.8)
+        return SlowResponse(json.dumps(SUCCESS).encode())
+
+    with patch.object(signal, "alarm", alarm), patch("builtins.input", return_value="code"):
+        invoke(endpoint, args=["--authorize"] if phase == "authorize" else [])
 
 
 if sys.argv[3:] == ["waiter"]:
     waiter()
-elif sys.argv[3:] == ["terminate"]:
+elif sys.argv[3:] in (["terminate"], ["expired"]):
     signal.signal(signal.SIGTERM, signal.SIG_DFL)
-    with patch.object(os, "replace", lambda *_: os.kill(os.getpid(), signal.SIGTERM)):
+    with patch.object(os, "replace", lambda *_: os.kill(os.getpid(), signal.SIGTERM)), \
+            patch("datetime.datetime", wraps=datetime) as clock:
+        clock.now.return_value = datetime.now()
+        if sys.argv[3] == "expired":
+            clock.now.return_value -= timedelta(hours=2)
         invoke()
+elif sys.argv[3:]:
+    slow_endpoint(sys.argv[3])
 else:
     unittest.main(argv=[sys.argv[0]], verbosity=2)
