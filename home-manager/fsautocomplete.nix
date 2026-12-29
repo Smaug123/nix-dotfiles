@@ -1,5 +1,9 @@
 {pkgs}: let
-  sdk = pkgs.dotnet-sdk_10;
+  # The pinned nixpkgs bootstrap build lacks dotnet-sdk-10.0.115-linux-arm64.
+  sdk =
+    if pkgs.stdenv.hostPlatform.system == "aarch64-linux"
+    then pkgs.dotnetCorePackages.sdk_10_0-bin
+    else pkgs.dotnet-sdk_10;
   arch =
     if pkgs.stdenv.hostPlatform.isAarch64
     then "ARM64"
