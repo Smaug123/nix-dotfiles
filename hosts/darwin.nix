@@ -78,9 +78,9 @@
         samples = ''periodic_job_last_success_timestamp_seconds{periodic_job="${name}"}[${window}s]'';
       in {
         alert = "PeriodicJobNotSucceeding";
-        # Compare the completion time, not the scrape time. Look back over the
-        # full window so a gap in scrapes doesn't erase a known success.
-        expr = "time() - max(max_over_time(${samples})) >= ${window} or absent_over_time(${samples})";
+        # Keep the latest sample across scrape gaps. Both comparisons filter:
+        # a success must be in the past (even after a clock correction) and recent.
+        expr = "absent(((time() - last_over_time(${samples})) >= 0) < ${window})";
         labels.periodic_job = name;
         annotations.summary = "No recorded success for ${name} in the last ${window}s. Check ${jobLogDir}/${name}.*.log";
       })

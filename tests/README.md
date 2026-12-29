@@ -27,6 +27,9 @@ dropped after 20 attempts, even with Alloy's experimental WAL enabled.
 For Alloy, Grafana, Loki, Mimir and Tempo, look under
 `~/Library/Logs/lgtm/<service>/current` using the lowercase service name.
 Each directory keeps the current log and four archives of about 1 MiB each.
+If a write or rotation fails, the wrapper discards that chunk and tries
+the next one so the service can keep running. It forwards SIGTERM and gives
+the log reader up to two seconds to drain after the service exits.
 
 ## Grafana secrets
 

@@ -273,13 +273,9 @@
     cp ${dashboardProviderYaml} $out/dashboards/lgtm.yaml
   '';
 
-  # launchd's long-running agents keep their descriptors open. Let s6-log own
-  # the files and rotate while the service keeps writing to the same pipe.
+  # These agents keep their stdout and stderr open across rotations.
   withRotatingLog = pkgs.writeShellScript "with-rotating-log" ''
-    dir="$HOME/Library/Logs/lgtm/$1"
-    shift
-    ${pkgs.coreutils}/bin/mkdir -p -m 700 "$dir" || exit 1
-    exec "$@" > >(exec ${pkgs.s6}/bin/s6-log -b -- n4 s1048576 "$dir") 2>&1
+    exec ${pkgs.python3}/bin/python3 -I ${./agent-log.py} "$@"
   '';
 
   # Each agent prepares only the state it owns, then becomes its service.

@@ -63,6 +63,20 @@
         ];
       }
       {
+        interval = "1m";
+        input_series =
+          map (job: {
+            series = ''periodic_job_last_success_timestamp_seconds{periodic_job="${job.labels.periodic_job}"}'';
+            # A clock correction left a future timestamp. A new success supersedes it.
+            values = "86400+0x60 3660";
+          })
+          jobs;
+        alert_rule_test = [
+          (alerts "PeriodicJobNotSucceeding" "60m" jobs)
+          (alerts "PeriodicJobNotSucceeding" "61m" [])
+        ];
+      }
+      {
         alert_rule_test = [
           (alerts "PeriodicJobNotSucceeding" "1m" jobs)
         ];
@@ -77,16 +91,6 @@ in
       mkdir -p "$HOME"
       ${pkgs.python3}/bin/python3 -I ${./periodic-jobs.py} ${runner}
       ${pkgs.prometheus.cli}/bin/promtool test rules ${testRules}
-      # A single writer keeps stdout/stderr open across more rotations than
-      # the archive limit. Redirect neither fd between writes.
-      ${logger} probe sh -c 'yes message | head -c 8388608; echo finished >&2'
-      dir="$HOME/Library/Logs/lgtm/probe"
-      for _ in {1..100}; do
-        if grep -q finished "$dir/current"; then break; fi
-        sleep 0.05
-      done
-      grep -q finished "$dir/current"
-      test "$(find "$dir" -name '@*' | wc -l)" -eq 4
-      test "$(du -sk "$dir" | cut -f1)" -lt 5500
+      ${pkgs.python3}/bin/python3 -I ${./agent-logs.py} ${logger}
       mkdir "$out"
     ''
