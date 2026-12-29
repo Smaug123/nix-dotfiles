@@ -32,6 +32,7 @@
 # 2026-12-12: Redact credentials from --debug output.
 # 2026-12-12: On authorisation errors, print a full working --authorize
 #   command.
+# 2026-12-29: Serialize refreshes and replace the token file atomically.
 
 '''Mutt OAuth2 token management'''
 
@@ -48,11 +49,14 @@ import base64
 import secrets
 import hashlib
 import time
+import fcntl
+import os
+import tempfile
+from contextlib import contextmanager
 from datetime import timedelta, datetime
 from pathlib import Path
 import socket
 import http.server
-import subprocess
 
 
 def log(*args, **kwargs):
@@ -76,8 +80,8 @@ def ask(prompt):
     return input()
 
 ap = argparse.ArgumentParser(epilog='''
-This script obtains and prints a valid OAuth2 access token.  State is maintained in an
-encrypted TOKENFILE.  Run with "--verbose --authorize" to get started or whenever all
+This script obtains and prints a valid OAuth2 access token.  State is maintained in a
+mode-0600 JSON TOKENFILE.  Run with "--verbose --authorize" to get started or whenever all
 tokens have expired, optionally with "--authflow" to override the default authorization
 flow.  To truly start over from scratch, first delete TOKENFILE.  Use "--verbose --test"
 to test the IMAP/POP/SMTP endpoints.
@@ -92,23 +96,45 @@ args = ap.parse_args()
 
 # The script isn't executable in the store, and Google no longer accepts the `authcode` flow's
 # redirect URI, so spell out a command that works.
-REAUTHORIZE = (f'python3 {Path(sys.argv[0]).resolve()} {Path(args.tokenfile).resolve()} '
+path = Path(args.tokenfile).resolve()
+REAUTHORIZE = (f'python3 {Path(sys.argv[0]).resolve()} {path} '
                '--authorize --authflow localhostauthcode --verbose')
 
-token = {}
-path = Path(args.tokenfile)
-if path.exists():
-    if 0o777 & path.stat().st_mode != 0o600:
-        sys.exit('Token file has unsafe mode. Suggest deleting and starting over.')
+
+@contextmanager
+def token_lock():
+    # Keep a stable lock file. Replacing the token changes its inode.
+    fd = os.open(str(path) + '.lock', os.O_RDWR | os.O_CREAT, 0o600)
     try:
-        token = json.loads(path.read_bytes())
-    except subprocess.CalledProcessError:
-        sys.exit('Difficulty decrypting token file. Is your decryption agent primed for '
-                 'non-interactive usage, or an appropriate environment variable such as '
-                 'GPG_TTY set to allow interactive agent usage from inside a pipe?')
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
 
 
-client_id, client_secret = (path.parent / "gmail-client-app.txt").read_text().strip().split('\n')
+def read_tokenfile():
+    try:
+        with path.open('rb') as source:
+            if os.fstat(source.fileno()).st_mode & 0o777 != 0o600:
+                sys.exit('Token file has unsafe mode. Expected 0600.')
+            saved = json.load(source)
+        fields = ('registration', 'authflow', 'email', 'access_token',
+                  'access_token_expiration', 'refresh_token')
+        if not isinstance(saved, dict) or not all(isinstance(saved.get(k), str) for k in fields):
+            raise ValueError
+        if saved['access_token_expiration']:
+            datetime.fromisoformat(saved['access_token_expiration'])
+        return saved
+    except FileNotFoundError:
+        if args.authorize:
+            return {}
+        sys.exit(f'You must authorize at least once: {REAUTHORIZE}')
+    except ValueError:
+        sys.exit('Invalid token file. Restore a valid copy or move it aside and authorize again.')
+
+
+token = read_tokenfile()
+client_id, client_secret = (Path(args.tokenfile).parent / "gmail-client-app.txt").read_text().strip().split('\n')
 
 registrations = {
     'google': {
@@ -128,19 +154,25 @@ registrations = {
 
 
 def writetokenfile():
-    '''Writes global token dictionary into token file.'''
-    if not path.exists():
-        path.touch(mode=0o600)
-    if 0o777 & path.stat().st_mode != 0o600:
-        sys.exit('Token file has unsafe mode. Suggest deleting and starting over.')
-    path.write_bytes(json.dumps(token).encode('utf-8'))
+    '''Publish a complete private file, leaving the previous version intact on failure.'''
+    try:
+        pending = tempfile.NamedTemporaryFile(mode='w', dir=path.parent, delete=False)
+        try:
+            with pending:
+                os.fchmod(pending.fileno(), 0o600)
+                json.dump(token, pending)
+                pending.flush()
+                os.fsync(pending.fileno())
+            os.replace(pending.name, path)
+        finally:
+            Path(pending.name).unlink(missing_ok=True)
+    except OSError as err:
+        sys.exit(f'Could not save token file: {err.strerror}')
 
 
 if args.debug:
     log('Obtained from token file:', json.dumps(redacted(token)))
 if not token:
-    if not args.authorize:
-        sys.exit(f'You must authorize at least once: {REAUTHORIZE}')
     log('Available app and endpoint registrations:', *registrations)
     token['registration'] = ask('OAuth2 registration: ')
     token['authflow'] = ask('Preferred OAuth2 flow ("authcode" or "localhostauthcode" '
@@ -149,7 +181,6 @@ if not token:
     token['access_token'] = ''
     token['access_token_expiration'] = ''
     token['refresh_token'] = ''
-    writetokenfile()
 
 if token['registration'] not in registrations:
     sys.exit(f'ERROR: Unknown registration "{token["registration"]}". Delete token file '
@@ -169,14 +200,27 @@ if 'tenant' in registration:
 def access_token_valid():
     '''Returns True when stored access token exists and is still valid at this time.'''
     token_exp = token['access_token_expiration']
-    return token_exp and datetime.now() < datetime.fromisoformat(token_exp)
+    if not token['access_token'] or not token_exp:
+        return False
+    expiry = datetime.fromisoformat(token_exp)
+    return datetime.now(expiry.tzinfo) < expiry
 
 
 def update_tokens(r):
     '''Takes a response dictionary, extracts tokens out of it, and updates token file.'''
+    if not isinstance(r.get('access_token'), str) or not r['access_token']:
+        sys.exit('Invalid access token in response.')
+    if 'refresh_token' in r and (not isinstance(r['refresh_token'], str) or not r['refresh_token']):
+        sys.exit('Invalid refresh token in response.')
+    try:
+        lifetime = int(r['expires_in'])
+        if lifetime <= 0:
+            raise ValueError
+        expiry = datetime.now() + timedelta(seconds=lifetime)
+    except (KeyError, ValueError, TypeError, OverflowError):
+        sys.exit('Invalid expiry in token response.')
     token['access_token'] = r['access_token']
-    token['access_token_expiration'] = (datetime.now() +
-                                        timedelta(seconds=int(r['expires_in']))).isoformat()
+    token['access_token_expiration'] = expiry.isoformat()
     if 'refresh_token' in r:
         token['refresh_token'] = r['refresh_token']
     writetokenfile()
@@ -324,10 +368,8 @@ if args.authorize:
         sys.exit(f'ERROR: Unknown OAuth2 flow "{token["authflow"]}. Delete token file and '
                  f'start over.')
 
-    update_tokens(response)
 
-
-if not access_token_valid():
+def refresh():
     if args.verbose:
         log('NOTICE: Invalid or expired access token; using refresh token '
             'to obtain new access token.')
@@ -338,12 +380,20 @@ if not access_token_valid():
               'refresh_token': token['refresh_token'],
               'grant_type': 'refresh_token'})
     try:
-        response = urllib.request.urlopen(registration['token_endpoint'],
-                                          urllib.parse.urlencode(p).encode())
-    except urllib.error.HTTPError as err:
-        log(err.code, err.reason)
-        response = err
-    response = json.loads(response.read())
+        try:
+            stream = urllib.request.urlopen(registration['token_endpoint'],
+                                            urllib.parse.urlencode(p).encode(), timeout=30)
+        except urllib.error.HTTPError as err:
+            log(err.code, err.reason)
+            stream = err
+        with stream:
+            response = json.load(stream)
+        if not isinstance(response, dict):
+            raise ValueError
+    except (TimeoutError, urllib.error.URLError):
+        sys.exit('Could not reach token endpoint during refresh.')
+    except ValueError:
+        sys.exit('Invalid response from token endpoint during refresh.')
     if args.debug:
         log('Response:', json.dumps(redacted(response)))
     if 'error' in response:
@@ -353,6 +403,20 @@ if not access_token_valid():
         log(f'Perhaps refresh token invalid. Authorize again with: {REAUTHORIZE}')
         sys.exit(1)
     update_tokens(response)
+
+
+if args.authorize or not access_token_valid():
+    # Leave cached reads and the interactive authorization prompts outside the lock.
+    with token_lock():
+        latest = read_tokenfile()
+        if latest:
+            if latest['registration'] != token['registration'] or latest['email'] != token['email']:
+                sys.exit('Token file changed accounts. Please retry.')
+            token = latest
+        if args.authorize:
+            update_tokens(response)
+        elif not access_token_valid():
+            refresh()
 
 
 if not access_token_valid():

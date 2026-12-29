@@ -96,8 +96,8 @@
           doCheck = true;
         };
       # mutt-oauth2.py is Gmail's PassCmd: its stdout is the password, and its stderr ends up in a
-      # log shipped to Loki. Runs it with --debug against a canned token endpoint and checks that
-      # stdout is exactly the access token and no credential reaches stderr.
+      # log shipped to Loki. Exercise redaction, concurrent refreshes and interrupted writes
+      # with a canned token endpoint and disposable files.
       mutt-oauth2 = system: let
         pkgs = import nixpkgs {inherit config system;};
       in
