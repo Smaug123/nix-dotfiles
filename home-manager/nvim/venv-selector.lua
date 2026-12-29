@@ -6,21 +6,27 @@ local function ancestors(cwd)
 end
 
 -- The pinned selector's Pyright hook changes the first client globally.
--- Match the nearest workspace containing the directory we are activating in.
+-- Prefer the originating file, then the nearest workspace containing cwd.
 local function project_pyright()
+	local buffer = vim.api.nvim_get_current_buf()
+	if vim.bo.filetype == "TelescopePrompt" then
+		-- venv-selector activates the environment before closing the picker.
+		local picker = require("telescope.actions.state").get_current_picker(buffer)
+		if picker and vim.api.nvim_win_is_valid(picker.original_win_id) then
+			buffer = vim.api.nvim_win_get_buf(picker.original_win_id)
+		end
+	end
 	local clients = vim.lsp.get_clients({ name = "pyright" })
+	for _, client in ipairs(clients) do
+		if client.attached_buffers[buffer] then
+			return client
+		end
+	end
 	for dir in ancestors(vim.fn.getcwd()) do
 		for _, client in ipairs(clients) do
 			if client.root_dir == dir then
 				return client
 			end
-		end
-	end
-	-- A standalone Python file can have a client with no workspace root.
-	local buffer = vim.api.nvim_get_current_buf()
-	for _, client in ipairs(clients) do
-		if not client.root_dir and client.attached_buffers[buffer] then
-			return client
 		end
 	end
 end
@@ -111,7 +117,8 @@ function CreateVenv()
 	if requirements_path then
 		print("Installing requirements from " .. requirements_path)
 		local buffer = vim.api.nvim_get_current_buf()
-		local previous = selections
+		local previous_selections = selections
+		local previous_venv = venv_selector.get_active_venv()
 		local context = BuildUtils.create_window()
 		BuildUtils.run(
 			venv_dir .. "/bin/python",
@@ -124,7 +131,12 @@ function CreateVenv()
 					return
 				end
 				-- The selector uses the current working directory as the cache key.
-				if vim.fn.getcwd() ~= cwd or selections ~= previous or not vim.api.nvim_buf_is_loaded(buffer) then
+				if
+					vim.fn.getcwd() ~= cwd
+					or selections ~= previous_selections
+					or venv_selector.get_active_venv() ~= previous_venv
+					or not vim.api.nvim_buf_is_loaded(buffer)
+				then
 					vim.notify(
 						"Project or environment changed. Skipping activation of " .. venv_dir,
 						vim.log.levels.WARN

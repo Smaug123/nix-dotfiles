@@ -69,6 +69,28 @@ assert(not install)
 check_activation(empty .. "/.venv")
 assert(not unrelated.settings.python)
 assert(target.settings.python.pythonPath == empty .. "/.venv/bin/python")
+
+-- A file in a nested workspace takes precedence over a client rooted at cwd.
+unrelated = pyright(empty)
+target = pyright(empty .. "/pkg")
+target.attached_buffers[vim.api.nvim_get_current_buf()] = true
+selector.retrieve_from_cache()
+assert(not unrelated.settings.python and target.settings.python.pythonPath == empty .. "/.venv/bin/python")
+
+-- The selector calls the hook before Telescope closes its prompt.
+local origin = vim.api.nvim_get_current_win()
+target = pyright(nil)
+target.attached_buffers[vim.api.nvim_get_current_buf()] = true
+vim.cmd("new")
+vim.bo.filetype = "TelescopePrompt"
+package.loaded["telescope.actions.state"] = {
+	get_current_picker = function()
+		return { original_win_id = origin }
+	end,
+}
+require("venv-selector.venv").set_venv_and_system_paths({ value = empty .. "/.venv" })
+assert(not unrelated.settings.python and target.settings.python.pythonPath == empty .. "/.venv/bin/python")
+vim.cmd("close")
 vim.lsp.get_clients = get_clients
 
 local broken = project("cannot create")
@@ -112,6 +134,14 @@ install = nil
 CreateVenv()
 selector.retrieve_from_cache()
 install.complete(nil, 0, 0)
+check_activation(entry.value)
+
+install = nil
+CreateVenv()
+selector.deactivate_venv()
+install.complete(nil, 0, 0)
+assert(not selector.get_active_venv(), "overrode a manual deactivation")
+selector.retrieve_from_cache()
 check_activation(entry.value)
 
 project("no python")
