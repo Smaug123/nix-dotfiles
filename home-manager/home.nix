@@ -139,20 +139,9 @@
   };
 
   programs.neovim = let
-    # The pinned ARM Linux bootstrap is missing dotnet-sdk-10.0.115-linux-arm64.
-    # Use the matching binary SDKs for Roslyn only, leaving project SDKs to flakes.
-    roslyn =
-      if pkgs.stdenv.hostPlatform.system == "aarch64-linux"
-      then
-        pkgs.roslyn-ls.override {
-          dotnetCorePackages =
-            pkgs.dotnetCorePackages
-            // {
-              sdk_10_0 = pkgs.dotnetCorePackages.sdk_10_0-bin;
-              sdk_11_0 = pkgs.dotnetCorePackages.sdk_11_0-bin;
-            };
-        }
-      else pkgs.roslyn-ls;
+    roslyn = pkgs.roslyn-ls.override {
+      dotnetCorePackages = import ./dotnet-core-packages.nix {inherit pkgs;};
+    };
     debugPyEnv = pkgs.python3.withPackages (ps: [ps.debugpy]);
     codelldb = pkgs.vscode-extensions.vadimcn.vscode-lldb;
     codelldbPath = "${codelldb}/share/vscode/extensions/vadimcn.vscode-lldb/adapter/codelldb";
